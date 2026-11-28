@@ -3,7 +3,7 @@ import { webcrypto } from "node:crypto";
 
 import privateProductionAccess from "../../netlify/edge-functions/private-production-access.js";
 
-const PASSWORD = "owner-only-test-password";
+const PASSWORD = "482731";
 
 function createContext(cookieValue) {
   return {
@@ -62,13 +62,29 @@ describe("private production access edge function", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toContain("no-store");
-    expect(await response.text()).toContain("Private for now.");
+    const html = await response.text();
+    expect(html).toContain("Private for now.");
+    expect(html).toContain("6-digit passcode");
+    expect(html).toContain('inputmode="numeric"');
+    expect(html).toContain('pattern="[0-9]{6}"');
+    expect(context.next).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if the configured secret is not exactly six digits", async () => {
+    Netlify.env.get.mockReturnValue("not-six-digits");
+    const context = createContext();
+    const response = await privateProductionAccess(
+      new Request("https://mixes.djpapzin.com/"),
+      context,
+    );
+
+    expect(response.status).toBe(503);
     expect(context.next).not.toHaveBeenCalled();
   });
 
   it("rejects an incorrect password without setting a cookie", async () => {
     const context = createContext();
-    const body = new URLSearchParams({ password: "not-the-password" });
+    const body = new URLSearchParams({ password: "000000" });
     const response = await privateProductionAccess(
       new Request("https://mixes.djpapzin.com/__private-access?return=%2Fmixes", {
         method: "POST",

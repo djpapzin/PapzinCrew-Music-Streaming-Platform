@@ -72,7 +72,7 @@ async function passwordsMatch(candidate, expected) {
 function loginPage(returnPath, invalid = false) {
   const action = `${LOGIN_PATH}?return=${encodeURIComponent(returnPath)}`;
   const error = invalid
-    ? '<p class="error" role="alert">That password was not accepted. Please try again.</p>'
+    ? '<p class="error" role="alert">That passcode was not accepted. Please try again.</p>'
     : "";
 
   return `<!doctype html>
@@ -104,8 +104,8 @@ function loginPage(returnPath, invalid = false) {
       <p class="copy">This production site is currently available to DJ Papzin only.</p>
       ${error}
       <form method="post" action="${escapeHtml(action)}">
-        <label for="password">Access password</label>
-        <input id="password" name="password" type="password" required autofocus autocomplete="current-password" maxlength="256" />
+        <label for="password">6-digit passcode</label>
+        <input id="password" name="password" type="password" required autofocus autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" />
         <button type="submit">Enter site</button>
       </form>
       <p class="note">Access is stored only in this browser for seven days.</p>
@@ -128,7 +128,7 @@ export default async function privateProductionAccess(request, context) {
   }
 
   const password = Netlify.env.get(PASSWORD_ENV_NAME);
-  if (!password) {
+  if (!password || !/^[0-9]{6}$/.test(password)) {
     return configurationError();
   }
 
@@ -157,7 +157,11 @@ export default async function privateProductionAccess(request, context) {
 
   const form = await request.formData();
   const candidate = form.get("password");
-  if (typeof candidate !== "string" || !(await passwordsMatch(candidate, password))) {
+  if (
+    typeof candidate !== "string"
+    || !/^[0-9]{6}$/.test(candidate)
+    || !(await passwordsMatch(candidate, password))
+  ) {
     return htmlResponse(loginPage(returnPath, true), 401);
   }
 
