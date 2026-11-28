@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
 
 import privateProductionAccess from "../../netlify/edge-functions/private-production-access.js";
 
@@ -16,6 +17,7 @@ function createContext(cookieValue) {
 
 describe("private production access edge function", () => {
   beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
     vi.stubGlobal("Netlify", {
       env: {
         get: vi.fn(() => PASSWORD),
