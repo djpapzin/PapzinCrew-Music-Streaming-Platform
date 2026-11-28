@@ -126,6 +126,43 @@ describe("private production access edge function", () => {
     }));
   });
 
+  it("accepts a same-site browser form submission when Origin is omitted", async () => {
+    const context = createContext();
+    const body = new URLSearchParams({ password: PASSWORD });
+    const response = await privateProductionAccess(
+      new Request("https://mixes.djpapzin.com/__private-access?return=%2Fmixes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body,
+      }),
+      context,
+    );
+
+    expect(response.status).toBe(303);
+    expect(context.cookies.set).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a form submission carrying a foreign Origin", async () => {
+    const context = createContext();
+    const body = new URLSearchParams({ password: PASSWORD });
+    const response = await privateProductionAccess(
+      new Request("https://mixes.djpapzin.com/__private-access?return=%2Fmixes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: "https://attacker.example",
+        },
+        body,
+      }),
+      context,
+    );
+
+    expect(response.status).toBe(403);
+    expect(context.cookies.set).not.toHaveBeenCalled();
+  });
+
   it("allows a request carrying the valid owner cookie", async () => {
     const loginContext = createContext();
     const loginBody = new URLSearchParams({ password: PASSWORD });
