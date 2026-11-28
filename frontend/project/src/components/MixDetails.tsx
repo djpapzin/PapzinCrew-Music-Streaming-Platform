@@ -16,7 +16,7 @@ interface Props {
   songs: Song[]; loading: boolean; error: string | null; currentSong: Song | null; isPlaying: boolean;
   onPlaySong: (song: Song, queue?: Song[]) => void; onTogglePlay: () => void;
 }
-export default function MixDetails({ songs, loading, error, currentSong, isPlaying, onPlaySong, onTogglePlay }: Props) {
+export default function MixDetails({ songs, currentSong, isPlaying, onPlaySong, onTogglePlay }: Props) {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const catalogSong = songs.find(item => item.id === id);

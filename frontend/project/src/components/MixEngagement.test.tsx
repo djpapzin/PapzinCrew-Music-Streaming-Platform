@@ -1,9 +1,18 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MixEngagement from './MixEngagement';
 
-afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear();});
+beforeEach(()=>{
+ const values=new Map<string,string>();
+ vi.stubGlobal('localStorage',{
+  getItem:(key:string)=>values.get(key)??null,
+  setItem:(key:string,value:string)=>values.set(key,value),
+  removeItem:(key:string)=>values.delete(key),
+  clear:()=>values.clear(),
+ });
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 describe('MixEngagement',()=>{
  it('shows the aggregate and sends a moderated listener comment',async()=>{
