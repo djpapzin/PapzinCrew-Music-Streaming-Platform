@@ -144,6 +144,25 @@ describe("private production access edge function", () => {
     expect(context.cookies.set).toHaveBeenCalledOnce();
   });
 
+  it("accepts an opaque-origin browser form when the passcode is correct", async () => {
+    const context = createContext();
+    const body = new URLSearchParams({ password: PASSWORD });
+    const response = await privateProductionAccess(
+      new Request("https://mixes.djpapzin.com/__private-access?return=%2Fmixes", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: "null",
+        },
+        body,
+      }),
+      context,
+    );
+
+    expect(response.status).toBe(303);
+    expect(context.cookies.set).toHaveBeenCalledOnce();
+  });
+
   it("rejects a form submission carrying a foreign Origin", async () => {
     const context = createContext();
     const body = new URLSearchParams({ password: PASSWORD });
