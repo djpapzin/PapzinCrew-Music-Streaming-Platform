@@ -10,6 +10,7 @@ import { artworkForMix, safeArtworkUrl, DEFAULT_ARTWORK_URL } from '../lib/artwo
 import { TrackList } from './LibraryPages';
 import SongActions from './SongActions';
 import { API_BASE, toAbsoluteApiUrl } from '../lib/api';
+import MixEngagement from './MixEngagement';
 
 interface Props {
   songs: Song[]; loading: boolean; error: string | null; currentSong: Song | null; isPlaying: boolean;
@@ -91,6 +92,7 @@ export default function MixDetails({ songs, loading, error, currentSong, isPlayi
       <section className="rounded-2xl bg-white/5 p-5 sm:p-6 space-y-3"><h3 className="text-xl font-semibold">About this mix</h3><p className="text-gray-300 whitespace-pre-wrap break-words leading-relaxed">{song.description?.trim() || `${song.title} by ${song.artist}, from ${series}. Explore the collection for more mixes.`}</p></section>
       <section className="rounded-2xl bg-white/5 p-5 sm:p-6 space-y-3"><h3 className="text-xl font-semibold flex items-center gap-2"><ListMusic size={20}/> Tracklist</h3>{song.tracklist?.trim() ? <p className="text-gray-300 whitespace-pre-wrap break-words leading-relaxed">{song.tracklist}</p> : <p className="text-gray-400">A tracklist hasn’t been added for this mix yet.</p>}</section>
     </div>
+    {catalogSong && <MixEngagement mixId={song.id}/>}
     {related.length > 0 && <section className="space-y-4"><div className="flex flex-wrap justify-between gap-3 items-center"><h3 className="text-xl font-semibold">More like this</h3><Link className="text-purple-300 min-h-11 inline-flex items-center" to={`/albums?series=${encodeURIComponent(series)}`}>Explore the series →</Link></div><p className="text-gray-400 text-sm">Find another mix from the same series, DJ, or genre.</p><TrackList descriptionFor={other => similarMixReason(song, other)} songs={related} currentSong={currentSong} isPlaying={isPlaying} onPlaySong={onPlaySong}/></section>}
   </article>;
 }
