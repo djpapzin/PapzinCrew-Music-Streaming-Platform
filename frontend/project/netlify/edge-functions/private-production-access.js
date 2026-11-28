@@ -151,7 +151,11 @@ export default async function privateProductionAccess(request, context) {
     return htmlResponse(loginPage(returnPath));
   }
 
-  if (request.method !== "POST" || request.headers.get("origin") !== url.origin) {
+  const requestOrigin = request.headers.get("origin");
+  if (
+    request.method !== "POST"
+    || (requestOrigin !== null && requestOrigin !== url.origin)
+  ) {
     return htmlResponse(loginPage(returnPath, true), 403);
   }
 
