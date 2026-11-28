@@ -4,6 +4,7 @@ import DownloadStats from './DownloadStats';
 import AnonymousStats from './AnonymousStats';
 import FeedbackInbox from './FeedbackInbox';
 import TracklistDraftPanel from './TracklistDraftPanel';
+import MixEngagementAdmin from './MixEngagementAdmin';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, BarChart3, Download, HardDrive, Loader2, PlayCircle } from 'lucide-react';
 import PaperclipInsightCard, { type PaperclipSummary } from './PaperclipInsightCard';
@@ -95,6 +96,7 @@ export default function ProtectedAdminAnalyticsPanel() {
         <AnonymousStats adminKey="" ownerSession />
         <DownloadStats adminKey="" ownerSession />
         <FeedbackInbox adminKey="" ownerSession />
+        <MixEngagementAdmin />
         <TracklistDraftPanel adminKey="" ownerSession />
       </>}
       {loading ? (
