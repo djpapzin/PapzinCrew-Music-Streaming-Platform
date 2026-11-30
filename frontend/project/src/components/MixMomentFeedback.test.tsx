@@ -42,3 +42,39 @@ it('renders counts and seek markers and submits explicit authenticated actions',
   expect(fetch.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer signed-test-token' },
     body: JSON.stringify({ second: 603, vote: 'down' }) });
 });
+
+it('dismisses both overlays on sign-in navigation and keeps comment editing double-clicks local', async () => {
+  const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true,
+    value(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true,
+    value(this: HTMLDialogElement) { this.open = false; } });
+  try {
+    const api = { duration: 1200, window: 30, windows: [], comments: [] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => api }));
+    const dismiss = vi.fn();
+    const parentDoubleClick = vi.fn();
+    render(<MemoryRouter><div onDoubleClick={parentDoubleClick}><MixMomentFeedback currentTime={0}
+      duration={1200} onSeek={vi.fn()} onHeat={vi.fn()} bars={12} onDismissPlayer={dismiss} /></div></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Comments' }));
+    const sheet = screen.getByRole('dialog', { name: 'Mix moment comments' });
+    fireEvent.click(screen.getByRole('link', { name: 'Sign in' }));
+    expect(sheet).not.toHaveAttribute('open');
+    expect(dismiss).toHaveBeenCalledOnce();
+
+    sessionStorage.setItem('papzincrew:token', 'signed-test-token');
+    fireEvent(window, new Event('account:changed'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Comment / Read' }));
+    const input = screen.getByRole('textbox', { name: 'Comment at 0:00' });
+    fireEvent.change(input, { target: { value: 'Unsent comment' } });
+    fireEvent.doubleClick(input);
+    expect(parentDoubleClick).not.toHaveBeenCalled();
+    expect(input).toHaveValue('Unsent comment');
+  } finally {
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    if (close) Object.defineProperty(HTMLDialogElement.prototype, 'close', close);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  }
+});

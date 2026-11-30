@@ -35,9 +35,10 @@ interface Props {
   currentTime: number;
   duration: number;
   onSeek: (time: number) => void;
+  onDismissPlayer?: () => void;
 }
 
-export default function MixWaveformSeek({ currentTime, duration, onSeek }: Props) {
+export default function MixWaveformSeek({ currentTime, duration, onSeek, onDismissPlayer }: Props) {
   const time = Number.isFinite(currentTime) ? Math.max(0, Math.min(duration, currentTime)) : 0;
   const [heat, setHeat] = useState<string[] | null>(null);
   const progress = (time / duration) * 100;
@@ -67,7 +68,7 @@ export default function MixWaveformSeek({ currentTime, duration, onSeek }: Props
         className="absolute inset-0 m-0 h-full w-full cursor-pointer touch-pan-y opacity-0"
       />
     </div>
-    <MixMomentFeedback currentTime={time} duration={duration} onSeek={onSeek} onHeat={setHeat} bars={width} />
+    <MixMomentFeedback currentTime={time} duration={duration} onSeek={onSeek} onHeat={setHeat} bars={width} onDismissPlayer={onDismissPlayer} />
     </>
   );
 }

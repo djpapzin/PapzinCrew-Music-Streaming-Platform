@@ -30,9 +30,9 @@ export function heatColors(windows: ReactionWindow[], segment: number, duration:
   });
 }
 
-export default function MixMomentFeedback({ currentTime, duration, onSeek, onHeat, bars }: {
+export default function MixMomentFeedback({ currentTime, duration, onSeek, onHeat, bars, onDismissPlayer }: {
   currentTime: number; duration: number; onSeek: (second: number) => void;
-  onHeat: (colors: string[] | null) => void; bars: number;
+  onHeat: (colors: string[] | null) => void; bars: number; onDismissPlayer?: () => void;
 }) {
   const [data, setData] = useState<Moments | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -123,6 +123,8 @@ export default function MixMomentFeedback({ currentTime, duration, onSeek, onHea
         onClick={() => onSeek(Math.min(duration, item.second))}>{label(item.second)}</button>)}
     </div>}
     <dialog ref={dialog} aria-label="Mix moment comments" onClose={() => setSelected(null)}
+      onDoubleClick={event => event.stopPropagation()}
+      onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}
       className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[75dvh] w-full max-w-full overflow-y-auto rounded-t-2xl bg-gray-900 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 text-white backdrop:bg-black/70 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">Mix comments{selected !== null && ` · ${label(selected)}`}</h3>
@@ -137,7 +139,7 @@ export default function MixMomentFeedback({ currentTime, duration, onSeek, onHea
         </label>
         <p className="text-xs text-gray-300">DJ Papzin approves comments before they appear. Your account name is not shown. Don’t include private details.</p>
         <button className={button} disabled={busy || comment.trim().length < 3}>Send for approval</button>
-      </form> : <p className="my-3 text-sm"><Link to="/account" className="text-blue-300 underline">Sign in</Link> to react or comment at a timestamp.</p>}
+      </form> : <p className="my-3 text-sm"><Link to="/account" onClick={() => { dialog.current?.close(); onDismissPlayer?.(); }} className="text-blue-300 underline">Sign in</Link> to react or comment at a timestamp.</p>}
       {notice && selected !== null && <p role="status" className="text-sm text-gray-200">{notice}</p>}
       {data.comments.length === 0 ? <p className="text-sm text-gray-300">No approved timestamped comments yet.</p> :
         <ul className="space-y-2">{data.comments.map(item => <li key={item.id} className="rounded-xl bg-white/5 p-2">
