@@ -1,3 +1,4 @@
+import MixWaveformSeek, { canShowMixWaveform } from './MixWaveformSeek';
 import DeviceVolumeControl from './DeviceVolumeControl';
 'use client';
 
@@ -230,18 +231,22 @@ export function NowPlayingPopup({
               <span>{formatTime(duration)}</span>
             </div>
             <div className="relative">
-              <input
-                type="range"
-                aria-label="Seek track"
-                min="0"
-                max={duration || 100}
-                value={currentTime}
-                onChange={handleSeek}
-                className="w-full h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer slider"
-                style={{
-                  background: `linear-gradient(to right, #ffffff 0%, #ffffff ${progressPercent}%, #4a5568 ${progressPercent}%, #4a5568 100%)`
-                }}
-              />
+              {canShowMixWaveform(track, duration) ? (
+                <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} />
+              ) : (
+                <input
+                  type="range"
+                  aria-label="Seek track"
+                  min="0"
+                  max={duration || 100}
+                  value={currentTime}
+                  onChange={handleSeek}
+                  className="w-full h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer slider"
+                  style={{
+                    background: `linear-gradient(to right, #ffffff 0%, #ffffff ${progressPercent}%, #4a5568 ${progressPercent}%, #4a5568 100%)`
+                  }}
+                />
+              )}
             </div>
           </div>
 
