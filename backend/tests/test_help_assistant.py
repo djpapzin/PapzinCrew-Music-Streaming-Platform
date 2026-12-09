@@ -8,7 +8,7 @@ MIXES=[{'id':12,'title':'TPW 12 (Because We Can)','availability':'public','file_
 
 def test_exact_mix_number_and_only_public_page_links():
     r=answer_question('Please send TPW 12 link',MIXES)
-    assert r['intent']=='mix_links' and r['links']==[{'label':'TPW 12 (Because We Can)','url':'https://crew.djpapzin.com/track/12'}]
+    assert r['intent']=='mix_links' and r['links']==[{'label':'TPW 12 (Because We Can)','url':'https://mixes.djpapzin.com/track/12'}]
     assert 'secret' not in str(r) and r['delivery']=='draft_only'
 
 def test_unlisted_and_private_never_appear():
@@ -81,7 +81,7 @@ def test_tvirus_artist_request_ignores_conversational_filler(question):
            {'id':999,'title':'Mr Dominate private preview','availability':'unlisted'}]
     result=answer_question(question,mixes)
     assert result['intent']=='mix_links'
-    assert [link['url'] for link in result['links']]==['https://crew.djpapzin.com/track/232','https://crew.djpapzin.com/track/241']
+    assert [link['url'] for link in result['links']]==['https://mixes.djpapzin.com/track/232','https://mixes.djpapzin.com/track/241']
     assert 'Guest 47' in result['answer'] and 'Guest 48' in result['answer']
 
 
