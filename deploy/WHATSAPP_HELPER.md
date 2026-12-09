@@ -63,3 +63,9 @@ DJ can now send “prepare guest48”, “preview guest48 teaser” and “previ
 The owner authorised sending the three test commands. Desktop WhatsApp was blocked by a low-storage warning, so the test used the existing signed-in Codex in-app WhatsApp Web session. Initial commands exposed a transport filter rejecting device-suffixed LID addresses. The filter now normalises numeric linked-device suffixes while preserving the same verified owner/listener allowlists and group block; a regression test covers unknown senders and group spoofing.
 
 After the fix, prepare guest48 returned its title, Mr Dominate SA credit and date; preview guest48 teaser returned the draft plus the actual video privately; preview guest48 launch returned the announcement with canonical mix link. No approve/send commands were issued. Group sending remains off, no recipients are configured, and main is unchanged. Temporary diagnostics recorded envelope shape only and were removed after verification. All 33 private bot tests passed.
+
+## Papzin n Crew deployment placeholders
+
+The one-group workflow is fail-closed until the private service environment contains `WA_CREW_GROUP_ID=<exact-group-jid>`. The invite URL is not sufficient and is never stored as an access control value. Also set `WA_CREW_GROUP_STATE_DIR=<absolute-private-directory>` and `WA_TVIRUS_PHONE=<international-digits>`; existing `WA_OWNER_PHONE` identifies DJ. The host/location remains an owner decision and is not selected by repository code.
+
+Crew Helper runs on the second WhatsApp account on DJ's own phone ending `...098`, not a separate SIM or device. Oracle has no session for that account. After merge and explicit deploy approval, DJ performs the one-time linked-device QR scan from that account, joins Papzin n Crew from it, and the exact group JID is read from session metadata into the private environment. Until then all groups remain blocked and the existing service must not be started for group handling.
