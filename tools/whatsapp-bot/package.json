@@ -1,0 +1,20 @@
+{
+  "name": "papzincrew-whatsapp-pilot",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "pair": "node pair.mjs",
+    "test": "node --test policy.test.mjs owner.test.mjs auth.test.mjs github.test.mjs listener.test.mjs release.test.mjs community.test.mjs group.test.mjs pair.test.mjs",
+    "pilot": "node pilot.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.0",
+    "pino": "10.4.0"
+  },
+  "overrides": {
+    "ws": "8.23.0"
+  }
+}
