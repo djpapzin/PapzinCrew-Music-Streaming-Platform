@@ -11,7 +11,10 @@
     "pilot": "node pilot.mjs"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@whiskeysockets/baileys": "7.2.0",
     "pino": "10.4.0"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }
