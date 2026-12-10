@@ -6,7 +6,11 @@ import path from 'node:path';
 import { createCrewGroupWorkflow } from './group.mjs';
 
 const group = '120363000000000000@g.us', owner = '27820000000', tvirus = '27830000000';
-const message = (remoteJid, participant, text, key = {}) => ({ key: { remoteJid, participant, id: Math.random().toString(), ...key }, message: { conversation: text } });
+const message = (remoteJid, participant, text, key = {}, timestamp = Date.now()) => ({
+  key: { remoteJid, participant, id: Math.random().toString(), ...key },
+  messageTimestamp: Math.floor(timestamp / 1000),
+  message: { conversation: text },
+});
 const fresh = async options => createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-group-')), { groupId: group, ownerPhone: owner, tvirusPhone: tvirus, replyEnabled: true, ...options });
 
 test('only the configured group accepts submissions and unset config blocks every group', async () => {
@@ -30,7 +34,7 @@ test('the explicit reply switch gates commands and scheduled sends', async () =>
 test('a due reminder is attempted once exactly two days ahead', async () => {
   const now = Date.parse('2026-12-18T10:00:00+02:00');
   const workflow = await fresh({ now: () => now });
-  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20', {}, now));
   const pending = await workflow.scheduled(now);
   assert.equal(pending.filter(row => row.jid === group).length, 1);
   assert.match(pending[0].text, /due in 2 days/);
@@ -80,10 +84,50 @@ test('phone-number JIDs take precedence over alternate LID identifiers', async (
   assert.match((await workflow.handle(approval)).text, /release approved/);
 });
 
+test('a later pick approval cannot reopen a release-approved mix', async () => {
+  const workflow = await fresh();
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  await workflow.handle(message(owner+'@s.whatsapp.net', undefined, '!crew approve release M001'));
+  await workflow.handle(message(tvirus+'@s.whatsapp.net', undefined, '!crew approve pick M001'));
+  const shortlist = await workflow.handle(message(owner+'@s.whatsapp.net', undefined, '!crew shortlist'));
+  assert.match(shortlist.text, /No pending mixes/);
+});
+
+test('stale queued commands cannot mutate the tracker after startup', async () => {
+  const now = Date.parse('2026-12-10T08:00:00+02:00');
+  const workflow = await fresh({ now: () => now });
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20', {}, now));
+  assert.equal(await workflow.handle(message(owner+'@s.whatsapp.net', undefined, '!crew approve release M001', {}, 1_000)), null);
+  const shortlist = await workflow.handle(message(owner+'@s.whatsapp.net', undefined, '!crew shortlist', {}, now));
+  assert.match(shortlist.text, /M001/);
+});
+
+test('nonexistent calendar dates are rejected without consuming a tracker ID', async () => {
+  const workflow = await fresh();
+  for (const date of ['2027-02-30', '2027-13-01']) {
+    const invalid = await workflow.handle(message(group, '27840000000@s.whatsapp.net', `!crew submit Impossible | DJ | ${date}`));
+    assert.match(invalid.text, /Use:/);
+  }
+  const valid = await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Real | DJ | 2027-02-28'));
+  assert.match(valid.text, /Mix M001 saved/);
+});
+
+test('pending scheduled work can be delivered immediately after restart', async () => {
+  const now = Date.parse('2026-12-18T10:00:00+02:00');
+  const directory = await mkdtemp(path.join(tmpdir(), 'crew-restart-'));
+  const options = { groupId: group, ownerPhone: owner, tvirusPhone: tvirus, replyEnabled: true, now: () => now };
+  const initial = createCrewGroupWorkflow(directory, options);
+  await initial.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20', {}, now));
+  const restarted = createCrewGroupWorkflow(directory, options), sent = [];
+  await restarted.deliverScheduled(async draft => sent.push(draft), now);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].jid, group);
+});
+
 test('a failed scheduled send leaves later recipients pending', async () => {
   const monday = Date.parse('2026-12-14T10:00:00+02:00');
   const workflow = await fresh({ now: () => monday });
-  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20', {}, monday));
   let attempts = 0;
   await assert.rejects(workflow.deliverScheduled(async () => {
     attempts++;

@@ -41,6 +41,7 @@ const sock = makeWASocket({ auth: state, logger: pino({ level: 'silent' }),
   markOnlineOnConnect: false, syncFullHistory: false, shouldSyncHistoryMessage: () => false,
   shouldIgnoreJid: jid => !normalizePrivateJid(jid) && jid !== crewGroup.groupId,
   generateHighQualityLinkPreview: false });
+const deliverCrewSchedule = () => crewGroup.deliverScheduled(draft=>sock.sendMessage(draft.jid,{text:draft.text,linkPreview:null}));
 if(process.env.WA_COMMUNITY_ACCESS_FILE) {
  if(!path.isAbsolute(process.env.WA_COMMUNITY_ACCESS_FILE))throw Error('Absolute community config required');
  communityAccess=createCommunityAccess(process.env.WA_COMMUNITY_ACCESS_FILE,id=>sock.groupMetadata(id));
@@ -93,6 +94,7 @@ sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
   if (connection === 'open') {
     console.log('Private helper connected. Group replies disabled.');
     queue=queue.then(async()=>{await communityAccess?.refresh();await listenerChat.flushAlerts();}).catch(()=>console.error('Private helper initialization failed.'));
+    queue=queue.then(deliverCrewSchedule).catch(()=>console.error('Crew group startup schedule check failed; attempted send will not retry; unattempted sends remain pending.'));
   }
   if (connection === 'close') {
     await saveCreds();
@@ -145,7 +147,7 @@ sock.ev.on('messages.upsert', ({ type, messages }) => {
 });
 setInterval(() => {
  queue=queue.then(async()=>{
-  await crewGroup.deliverScheduled(draft=>sock.sendMessage(draft.jid,{text:draft.text,linkPreview:null}));
+  await deliverCrewSchedule();
  }).catch(()=>console.error('Crew group schedule check failed; attempted send will not retry; unattempted sends remain pending.'));
 },60*60_000).unref();
 if (!persistent) setTimeout(async () => { console.log('30-minute private test ended.'); await saveCreds(); sock.end(); process.exit(0); }, 30 * 60_000);

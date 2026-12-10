@@ -5,6 +5,10 @@ import path from 'node:path';
 const GROUP = /^\d+(?:-\d+)?@g\.us$/;
 const PHONE = /^\d{10,15}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const validDate = value => {
+  const parsed = DATE.test(value) ? new Date(value + 'T00:00:00Z') : null;
+  return parsed !== null && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
 const clean = (value, max) => typeof value === 'string' && value.trim() && value.trim().length <= max && !/[\r\n]/.test(value) ? value.trim() : null;
 const saDate = now => new Date(now).toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
 const day = value => Date.parse(value + 'T12:00:00+02:00');
@@ -27,6 +31,7 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
   if (tvirusPhone !== undefined && !PHONE.test(tvirusPhone)) throw new Error('Invalid DJ T-Virus approver number');
   const approvers = new Set([ownerPhone, tvirusPhone].filter(Boolean));
   const file = path.join(directory, 'crew-group.json');
+  const started = now();
 
   async function load() {
     await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
@@ -45,6 +50,8 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
     const key = message?.key;
     if (key?.fromMe) return null;
     if (message?.message?.extendedTextMessage?.contextInfo?.isForwarded) return null;
+    const current = now(), received = Number(message?.messageTimestamp) * 1000;
+    if (!Number.isFinite(received) || received < Math.max(started - 10_000, current - 120_000) || received > current + 60_000) return null;
     const text = textOf(message);
     const phone = senderPhone(key);
     if (typeof text !== 'string' || !phone) return null;
@@ -58,7 +65,7 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
       const messageId = clean(key?.id, 200);
       if (!messageId || state.submissions.some(item => item.messageId === messageId)) return null;
       const title = clean(match[1], 160), dj = clean(match[2], 100), due = match[3];
-      if (!title || !dj || !DATE.test(due) || !Number.isFinite(day(due))) return { jid: groupId, text: 'Use: !crew submit Mix title | DJ name | YYYY-MM-DD. WhatsApp is the only submission route; no Google Form is used.' };
+      if (!title || !dj || !validDate(due)) return { jid: groupId, text: 'Use: !crew submit Mix title | DJ name | YYYY-MM-DD. WhatsApp is the only submission route; no Google Form is used.' };
       if (state.submissions.length >= 200) return { jid: groupId, text: 'The mix tracker is full. An approver must review it before more submissions.' };
       const id = `M${String(state.next++).padStart(3, '0')}`;
       state.submissions.push({ id, messageId, title, dj, due, submittedBy: phone, submittedAt: now(), status: 'submitted', approvals: {}, reminder: null });
@@ -69,10 +76,12 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
     if (match) {
       const item = state.submissions.find(row => row.id === match[2].toUpperCase());
       if (!item) return { jid: phone + '@s.whatsapp.net', text: 'That tracker ID was not found.' };
-      item.approvals[match[1].toLowerCase()] = { by: phone, at: now() };
-      item.status = match[1].toLowerCase() === 'release' ? 'release-approved' : 'pick-approved';
+      const approval = match[1].toLowerCase();
+      item.approvals[approval] = { by: phone, at: now() };
+      if (approval === 'release') item.status = 'release-approved';
+      else if (item.status !== 'release-approved') item.status = 'pick-approved';
       await save(state);
-      return { jid: phone + '@s.whatsapp.net', text: `${item.id} ${match[1].toLowerCase()} approved by a configured approver. Nothing was posted or released automatically.` };
+      return { jid: phone + '@s.whatsapp.net', text: `${item.id} ${approval} approved by a configured approver. Nothing was posted or released automatically.` };
     }
     match = text.match(/^!crew\s+draft\s+(M\d{3})\s*$/i);
     if (match) {
