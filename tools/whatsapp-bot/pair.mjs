@@ -21,6 +21,10 @@ export function disconnectStatus(error) {
   return Number.isInteger(status) ? status : undefined;
 }
 
+export function isPrivateTelegramChatId(value) {
+  return /^[1-9]\d*$/.test(value ?? '');
+}
+
 export function reconnectDelay({status, codeIssued, deadlineAt, now, attempt, preCodeFailures}) {
   if (codeIssued && (!deadlineAt || now >= deadlineAt)) return false;
   if (status !== undefined && FATAL_DISCONNECTS.has(status)) return false;
@@ -76,8 +80,8 @@ export async function main() {
   if (!/^\d{10,15}$/.test(phone ?? '') || !directory || !path.isAbsolute(directory)) {
     throw new Error('Set WA_BOT_PHONE in international digits and an absolute private WA_AUTH_DIR.');
   }
-  if (!telegramToken || !/^-?\d+$/.test(telegramChatId ?? '')) {
-    throw new Error('Set the private Telegram bot token and numeric chat ID.');
+  if (!telegramToken || !isPrivateTelegramChatId(telegramChatId)) {
+    throw new Error('Set the private Telegram bot token and positive private-user chat ID.');
   }
   await mkdir(directory, {recursive: true, mode: 0o700});
   await chmod(directory, 0o700);

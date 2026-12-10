@@ -4,10 +4,18 @@ import { DisconnectReason } from '@whiskeysockets/baileys';
 import {
   PAIRING_WINDOW_MS,
   disconnectStatus,
+  isPrivateTelegramChatId,
   reconnectDelay,
   reconnectAfterFlush,
   sendTelegramMessage,
 } from './pair.mjs';
+
+test('pairing-code delivery accepts only positive private Telegram chat IDs', () => {
+  assert.equal(isPrivateTelegramChatId('123'), true);
+  assert.equal(isPrivateTelegramChatId('-123'), false);
+  assert.equal(isPrivateTelegramChatId('0'), false);
+  assert.equal(isPrivateTelegramChatId('group'), false);
+});
 
 test('pairing reconnects immediately after WhatsApp requests a restart', () => {
   assert.equal(reconnectDelay({
