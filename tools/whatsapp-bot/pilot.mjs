@@ -11,6 +11,7 @@ import { createPolicy, renderReply, normalizePrivateJid } from './policy.mjs';
 import { createOwnerCommands } from './owner.mjs';
 import { createGitHub } from './github.mjs';
 import { createListenerChat } from './listener.mjs';
+import { createCrewGroupWorkflow } from './group.mjs';
 
 process.umask(0o077);
 const authDir = process.env.WA_AUTH_DIR;
@@ -26,14 +27,21 @@ const listenerChat=createListenerChat(process.env.WA_REQUEST_DIR, {
   await sock.sendMessage(process.env.WA_OWNER_PHONE+'@s.whatsapp.net',{text:`Crew Helper · Private feedback #${report.id}\n${report.category}\n\n${report.message}\n\nSaved for your review. No website changes or group announcements made.`,linkPreview:null});
  } : undefined
 });
+const crewGroup=createCrewGroupWorkflow(process.env.WA_CREW_GROUP_STATE_DIR ?? process.env.WA_REQUEST_DIR, {
+ groupId: process.env.WA_CREW_GROUP_ID,
+ ownerPhone: process.env.WA_OWNER_PHONE,
+ tvirusPhone: process.env.WA_TVIRUS_PHONE,
+ replyEnabled: process.env.WA_ENABLE_TEST_REPLIES === '1',
+});
 const { state, saveCreds } = await privateAuth(authDir);
 if (!state.creds.registered) throw new Error('Pair the bot number first.');
 const ownPhone = state.creds.me?.id?.split(':')[0]?.split('@')[0];
 if (!/^\d{10,15}$/.test(process.env.WA_BOT_PHONE ?? '') || ownPhone !== process.env.WA_BOT_PHONE) throw new Error('Linked account does not match the configured bot number.');
 const sock = makeWASocket({ auth: state, logger: pino({ level: 'silent' }),
   markOnlineOnConnect: false, syncFullHistory: false, shouldSyncHistoryMessage: () => false,
-  shouldIgnoreJid: jid => !normalizePrivateJid(jid),
+  shouldIgnoreJid: jid => !normalizePrivateJid(jid) && jid !== crewGroup.groupId,
   generateHighQualityLinkPreview: false });
+const deliverCrewSchedule = () => crewGroup.deliverScheduled(draft=>sock.sendMessage(draft.jid,{text:draft.text,linkPreview:null}));
 if(process.env.WA_COMMUNITY_ACCESS_FILE) {
  if(!path.isAbsolute(process.env.WA_COMMUNITY_ACCESS_FILE))throw Error('Absolute community config required');
  communityAccess=createCommunityAccess(process.env.WA_COMMUNITY_ACCESS_FILE,id=>sock.groupMetadata(id));
@@ -86,6 +94,7 @@ sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
   if (connection === 'open') {
     console.log('Private helper connected. Group replies disabled.');
     queue=queue.then(async()=>{await communityAccess?.refresh();await listenerChat.flushAlerts();}).catch(()=>console.error('Private helper initialization failed.'));
+    queue=queue.then(deliverCrewSchedule).catch(()=>console.error('Crew group startup schedule check failed; attempted send will not retry; unattempted sends remain pending.'));
   }
   if (connection === 'close') {
     await saveCreds();
@@ -96,10 +105,17 @@ sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
 });
 sock.ev.on('messages.upsert', ({ type, messages }) => {
   for (const message of messages) {
-    if(!normalizePrivateJid(message?.key?.remoteJid)||message?.key?.fromMe||type!=='notify')continue;
+    if(message?.key?.fromMe||type!=='notify')continue;
     queue = queue.then(async () => {
       let decision;
       try {
+        const groupReply=await crewGroup.handle(message);
+        if(groupReply) {
+          await sock.sendMessage(groupReply.jid,{text:groupReply.text,linkPreview:null});
+          console.log(groupReply.jid===crewGroup.groupId?'One allowlisted group reply sent.':'One private approver reply sent.');
+          return;
+        }
+        if(!normalizePrivateJid(message?.key?.remoteJid))return;
         await communityAccess?.refresh();
         decision=decide(type,message);
         if(!decision)return;
@@ -129,6 +145,11 @@ sock.ev.on('messages.upsert', ({ type, messages }) => {
     });
   }
 });
+setInterval(() => {
+ queue=queue.then(async()=>{
+  await deliverCrewSchedule();
+ }).catch(()=>console.error('Crew group schedule check failed; attempted send will not retry; unattempted sends remain pending.'));
+},60*60_000).unref();
 if (!persistent) setTimeout(async () => { console.log('30-minute private test ended.'); await saveCreds(); sock.end(); process.exit(0); }, 30 * 60_000);
 process.on('SIGTERM', async () => { await saveCreds(); sock.end(); process.exit(0); });
 process.on('SIGINT', async () => { await saveCreds(); sock.end(); process.exit(0); });
