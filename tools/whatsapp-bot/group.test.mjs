@@ -6,26 +6,38 @@ import path from 'node:path';
 import { createCrewGroupWorkflow } from './group.mjs';
 
 const group = '120363000000000000@g.us', owner = '27820000000', tvirus = '27830000000';
-const message = (remoteJid, participant, text) => ({ key: { remoteJid, participant, id: Math.random().toString() }, message: { conversation: text } });
-const fresh = async options => createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-group-')), { groupId: group, ownerPhone: owner, tvirusPhone: tvirus, ...options });
+const message = (remoteJid, participant, text, key = {}) => ({ key: { remoteJid, participant, id: Math.random().toString(), ...key }, message: { conversation: text } });
+const fresh = async options => createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-group-')), { groupId: group, ownerPhone: owner, tvirusPhone: tvirus, replyEnabled: true, ...options });
 
 test('only the configured group accepts submissions and unset config blocks every group', async () => {
   const workflow = await fresh();
   assert.equal(await workflow.handle(message('999@g.us', owner+'@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20')), null);
   assert.match((await workflow.handle(message(group, owner+'@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'))).text, /saved/);
-  const disabled = createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-off-')), { ownerPhone: owner, tvirusPhone: tvirus });
+  const disabled = createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-off-')), { ownerPhone: owner, tvirusPhone: tvirus, replyEnabled: true });
   assert.equal(disabled.enabled, false);
   assert.equal(await disabled.handle(message(group, owner+'@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20')), null);
 });
 
-test('a due reminder is emitted once exactly two days ahead', async () => {
+test('the explicit reply switch gates commands and scheduled sends', async () => {
+  const workflow = createCrewGroupWorkflow(await mkdtemp(path.join(tmpdir(), 'crew-replies-off-')), {
+    groupId: group, ownerPhone: owner, tvirusPhone: tvirus,
+  });
+  assert.equal(workflow.enabled, false);
+  assert.equal(await workflow.handle(message(group, owner+'@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20')), null);
+  assert.deepEqual(await workflow.scheduled(Date.parse('2026-12-18T10:00:00+02:00')), []);
+});
+
+test('a due reminder is attempted once exactly two days ahead', async () => {
   const now = Date.parse('2026-12-18T10:00:00+02:00');
   const workflow = await fresh({ now: () => now });
   await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
-  const first = await workflow.scheduled(now), second = await workflow.scheduled(now);
-  assert.equal(first.filter(row => row.jid === group).length, 1);
-  assert.match(first[0].text, /due in 2 days/);
-  assert.equal(second.length, 0);
+  const pending = await workflow.scheduled(now);
+  assert.equal(pending.filter(row => row.jid === group).length, 1);
+  assert.match(pending[0].text, /due in 2 days/);
+  const sent = [];
+  await workflow.deliverScheduled(async draft => sent.push(draft), now);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(await workflow.scheduled(now), []);
 });
 
 test('only DJ or DJ T-Virus can approve and drafts stay private', async () => {
@@ -38,4 +50,47 @@ test('only DJ or DJ T-Virus can approve and drafts stay private', async () => {
     const draft = await workflow.handle(message(phone+'@s.whatsapp.net', undefined, '!crew draft M001'));
     assert.equal(draft.jid, phone+'@s.whatsapp.net'); assert.match(draft.text, /private draft only/);
   }
+});
+
+test('forwarded private commands never authorize approvals', async () => {
+  const workflow = await fresh();
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  const forwarded = message(owner+'@s.whatsapp.net', undefined, '!crew approve release M001');
+  forwarded.message = { extendedTextMessage: { text: '!crew approve release M001', contextInfo: { isForwarded: true } } };
+  assert.equal(await workflow.handle(forwarded), null);
+  const draft = await workflow.handle(message(owner+'@s.whatsapp.net', undefined, '!crew draft M001'));
+  assert.match(draft.text, /No release or public post has been approved/);
+});
+
+test('submission message IDs are deduplicated durably across restarts', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'crew-dedup-'));
+  const options = { groupId: group, ownerPhone: owner, tvirusPhone: tvirus, replyEnabled: true };
+  const envelope = message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20', { id: 'same-envelope' });
+  const first = createCrewGroupWorkflow(directory, options);
+  assert.match((await first.handle(envelope)).text, /Mix M001 saved/);
+  const restarted = createCrewGroupWorkflow(directory, options);
+  assert.equal(await restarted.handle(envelope), null);
+  assert.match((await restarted.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Another | DJ | 2026-12-21', { id: 'new-envelope' }))).text, /Mix M002 saved/);
+});
+
+test('phone-number JIDs take precedence over alternate LID identifiers', async () => {
+  const workflow = await fresh();
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  const approval = message(owner+'@s.whatsapp.net', undefined, '!crew approve release M001', { remoteJidAlt: '555@lid' });
+  assert.match((await workflow.handle(approval)).text, /release approved/);
+});
+
+test('a failed scheduled send leaves later recipients pending', async () => {
+  const monday = Date.parse('2026-12-14T10:00:00+02:00');
+  const workflow = await fresh({ now: () => monday });
+  await workflow.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Mix | DJ | 2026-12-20'));
+  let attempts = 0;
+  await assert.rejects(workflow.deliverScheduled(async () => {
+    attempts++;
+    throw new Error('network');
+  }, monday), /network/);
+  assert.equal(attempts, 1);
+  const pending = await workflow.scheduled(monday);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].jid, tvirus+'@s.whatsapp.net');
 });

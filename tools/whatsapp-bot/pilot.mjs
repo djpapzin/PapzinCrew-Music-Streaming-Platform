@@ -31,6 +31,7 @@ const crewGroup=createCrewGroupWorkflow(process.env.WA_CREW_GROUP_STATE_DIR ?? p
  groupId: process.env.WA_CREW_GROUP_ID,
  ownerPhone: process.env.WA_OWNER_PHONE,
  tvirusPhone: process.env.WA_TVIRUS_PHONE,
+ replyEnabled: process.env.WA_ENABLE_TEST_REPLIES === '1',
 });
 const { state, saveCreds } = await privateAuth(authDir);
 if (!state.creds.registered) throw new Error('Pair the bot number first.');
@@ -144,8 +145,8 @@ sock.ev.on('messages.upsert', ({ type, messages }) => {
 });
 setInterval(() => {
  queue=queue.then(async()=>{
-  for(const draft of await crewGroup.scheduled()) await sock.sendMessage(draft.jid,{text:draft.text,linkPreview:null});
- }).catch(()=>console.error('Crew group schedule check failed; no automatic retry.'));
+  await crewGroup.deliverScheduled(draft=>sock.sendMessage(draft.jid,{text:draft.text,linkPreview:null}));
+ }).catch(()=>console.error('Crew group schedule check failed; attempted send will not retry; unattempted sends remain pending.'));
 },60*60_000).unref();
 if (!persistent) setTimeout(async () => { console.log('30-minute private test ended.'); await saveCreds(); sock.end(); process.exit(0); }, 30 * 60_000);
 process.on('SIGTERM', async () => { await saveCreds(); sock.end(); process.exit(0); });
