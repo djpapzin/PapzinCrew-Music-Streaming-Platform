@@ -29,6 +29,11 @@ export function reconnectDelay({status, codeIssued, deadlineAt, now, attempt, pr
   return Math.min(10_000, 1_000 * 2 ** Math.min(Math.max(attempt - 1, 0), 4));
 }
 
+export async function reconnectAfterFlush({flush, schedule, delay}) {
+  await flush();
+  schedule(delay);
+}
+
 export async function sendTelegramMessage({token, chatId, text, fetchImpl = fetch}) {
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -201,7 +206,7 @@ export async function main() {
           );
           return;
         }
-        scheduleConnect(delay);
+        await reconnectAfterFlush({flush, schedule: scheduleConnect, delay});
       }
     });
   }

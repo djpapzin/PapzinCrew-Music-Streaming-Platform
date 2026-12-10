@@ -5,6 +5,7 @@ import {
   PAIRING_WINDOW_MS,
   disconnectStatus,
   reconnectDelay,
+  reconnectAfterFlush,
   sendTelegramMessage,
 } from './pair.mjs';
 
@@ -17,6 +18,19 @@ test('pairing reconnects immediately after WhatsApp requests a restart', () => {
     attempt: 4,
     preCodeFailures: 0,
   }), 0);
+});
+
+test('pairing flushes updated credentials before it schedules a reconnect', async () => {
+  const events = [];
+  await reconnectAfterFlush({
+    flush: async () => {
+      await Promise.resolve();
+      events.push('flushed');
+    },
+    schedule: delay => events.push(`scheduled:${delay}`),
+    delay: 0,
+  });
+  assert.deepEqual(events, ['flushed', 'scheduled:0']);
 });
 
 test('pairing reconnects transient closes with the same auth until code expiry', () => {
