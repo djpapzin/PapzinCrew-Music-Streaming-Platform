@@ -112,6 +112,26 @@ test('nonexistent calendar dates are rejected without consuming a tracker ID', a
   assert.match(valid.text, /Mix M001 saved/);
 });
 
+test('crew replies have per-sender and overall abuse limits', async () => {
+  const start = Date.parse('2026-12-10T08:00:00+02:00');
+  const oneSender = await fresh({ now: () => start });
+  const rapid = [];
+  for (let index = 0; index < 100; index++) {
+    rapid.push(await oneSender.handle(message(group, '27840000000@s.whatsapp.net', '!crew submit Impossible | DJ | 2027-02-30', {}, start)));
+  }
+  assert.equal(rapid.filter(Boolean).length, 10);
+
+  let current = start;
+  const wholeGroup = await fresh({ now: () => current });
+  const replies = [];
+  for (let index = 0; index < 101; index++) {
+    replies.push(await wholeGroup.handle(message(group, `${27840000000 + index}@s.whatsapp.net`, '!crew submit Impossible | DJ | 2027-02-30', {}, current)));
+    current += 1_001;
+  }
+  assert.equal(replies.filter(Boolean).length, 100);
+  assert.equal(replies.at(-1), null);
+});
+
 test('pending scheduled work can be delivered immediately after restart', async () => {
   const now = Date.parse('2026-12-18T10:00:00+02:00');
   const directory = await mkdtemp(path.join(tmpdir(), 'crew-restart-'));

@@ -5,6 +5,9 @@ import path from 'node:path';
 const GROUP = /^\d+(?:-\d+)?@g\.us$/;
 const PHONE = /^\d{10,15}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const REPLY_WINDOW = 30 * 60_000;
+const MAX_REPLIES = 100;
+const MAX_SENDER_REPLIES = 10;
 const validDate = value => {
   const parsed = DATE.test(value) ? new Date(value + 'T00:00:00Z') : null;
   return parsed !== null && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
@@ -32,6 +35,21 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
   const approvers = new Set([ownerPhone, tvirusPhone].filter(Boolean));
   const file = path.join(directory, 'crew-group.json');
   const started = now();
+  let replyWindowStart = started, replyCount = 0;
+  const senderReplies = new Map();
+
+  function allowCrewReply(phone, at) {
+    if (at < replyWindowStart || at - replyWindowStart >= REPLY_WINDOW) {
+      replyWindowStart = at;
+      replyCount = 0;
+      senderReplies.clear();
+    }
+    const rate = senderReplies.get(phone);
+    if (replyCount >= MAX_REPLIES || rate?.count >= MAX_SENDER_REPLIES) return false;
+    senderReplies.set(phone, { count: (rate?.count ?? 0) + 1 });
+    replyCount++;
+    return true;
+  }
 
   async function load() {
     await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
@@ -58,6 +76,7 @@ export function createCrewGroupWorkflow(directory, { groupId, ownerPhone, tvirus
     const isGroup = GROUP.test(key?.remoteJid ?? '');
     if (isGroup && (!enabled || key.remoteJid !== groupId)) return null;
     if (!isGroup && !approvers.has(phone)) return null;
+    if (!/^!crew(?:\s|$)/i.test(text) || !allowCrewReply(phone, current)) return null;
     const state = await load();
     if (isGroup) {
       const match = text.match(/^!crew\s+submit\s+([^|]+)\|([^|]+)\|\s*(\d{4}-\d{2}-\d{2})\s*$/i);
