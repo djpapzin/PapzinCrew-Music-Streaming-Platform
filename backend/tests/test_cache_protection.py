@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location('protector', DEPLOY / 'protect-cac
 p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 OWNER = os.geteuid(), os.getegid()
-LEDGER = 'fill-2026-12-16.json'
+LEDGER = 'fill-2020-01-01.json'
 
 
 def put(path, data):
@@ -174,3 +174,28 @@ def test_global_download_disable_fails_approved_policy(monkeypatch, policy):
     monkeypatch.setitem(probe.__globals__, 'curl', lambda *args: next(responses))
     with pytest.raises(RuntimeError, match='Probe failed'):
         probe('local', 'local', '1', version, policy)
+
+
+@pytest.mark.parametrize('template', ['fill-%Y-%m-%d.json', 'egress-%Y-%m.json'])
+def test_active_period_cannot_restore_stale_backup(state, template):
+    from datetime import datetime, timezone
+    cache, backup, run = state
+    name = datetime.now(timezone.utc).strftime(template)
+    put(backup / name, {'reserved_bytes': 5})
+    with pytest.raises(RuntimeError):
+        run()
+    assert not (cache / name).exists()
+
+
+@pytest.mark.parametrize('name', ['fill-2026-12-16.json', 'egress-2026-12.json'])
+def test_transfer_witness_blocks_loss_and_regression(tmp_path, name):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / name
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    assert reserved(ledger) == 42
+    ledger.unlink()
+    with pytest.raises(RuntimeError):
+        reserved(ledger)
+    put(ledger, {'reserved_bytes': 41})
+    with pytest.raises(RuntimeError):
+        reserved(ledger)

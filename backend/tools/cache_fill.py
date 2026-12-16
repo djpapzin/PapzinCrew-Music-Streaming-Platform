@@ -10,12 +10,7 @@ def daily_budget(root):
     day = datetime.now(timezone.utc).date().isoformat()
     budget = min(int(os.getenv('AUDIO_CACHE_FILL_BYTES', '500000000')), 500_000_000)
     ledger = root / f'fill-{day}.json'
-    try:
-        used = read_json(ledger)['reserved_bytes']
-    except FileNotFoundError:
-        used = 0
-    if type(used) is not int or used < 0:
-        raise ValueError('Invalid cache fill reservation')
+    used = reserved(ledger)
     return day, ledger, budget, used
 
 
@@ -57,3 +52,36 @@ def read_json(path):
         if not os.path.samestat(info, path.lstat()):
             raise RuntimeError('Cache metadata changed')
         return json.load(stream)
+
+
+def reserved(ledger):
+    # Caller holds the per-resource lock. Never reset to zero on partial loss.
+    witness = ledger.with_name('.spent-' + ledger.name)
+    amounts = []
+    for path in (ledger, witness):
+        if not os.path.lexists(path):
+            amounts.append(0)
+            continue
+        value = read_json(path)['reserved_bytes']
+        if type(value) is not int or value < 0:
+            raise ValueError('Invalid cache reservation')
+        amounts.append(value)
+    if amounts[0] < amounts[1]:
+        raise RuntimeError('Missing or regressed cache reservation')
+    return amounts[0]
+
+
+def commit_reservation(ledger, data):
+    # Persist an independent high-water mark before publishing the ledger.
+    # An interruption between renames blocks transfers pending reconciliation.
+    directory = os.open(ledger.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for path in (ledger.with_name('.spent-' + ledger.name), ledger):
+            with tempfile.NamedTemporaryFile(dir=ledger.parent, mode='w', delete=False) as out:
+                json.dump(data, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(out.name, path)
+            os.fsync(directory)
+    finally:
+        os.close(directory)

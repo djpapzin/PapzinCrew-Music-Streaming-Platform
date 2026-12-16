@@ -20,6 +20,7 @@ E = Path('/etc/papzincrew/cache.env')
 C = Path('/var/lib/papzincrew/audio-cache')
 W = 'papzincrew-cache-warm.service'
 D = U / (W + '.d')
+HOLD = U / 'papzincrew-backend.service.d'
 SOURCE = R / 'release/deploy/cache'
 APP = R / 'release/backend'
 OLD = {
@@ -31,7 +32,7 @@ OLD = {
 }
 MODULES = ['tools/cache_activity.py', 'tools/cache_fill.py', 'tools/evict_audio_cache.py']
 UNITS = [U / ('papzincrew-cache-' + n + '.service') for n in ('plan', 'evict')]
-GROUPS = {'protect': [P], 'chain': [H, E, *UNITS, D],
+GROUPS = {'hold': [HOLD], 'protect': [P], 'chain': [H, E, *UNITS, D],
           'backend': [B / f for f in MODULES] + list(OLD)[1:]}
 
 
@@ -64,6 +65,12 @@ def stage(path, target):
             (target / package / '__init__.py').touch()
         for item in [target, *target.rglob('*')]:
             item.chmod(0o755 if item.is_dir() else 0o644)
+    elif path == HOLD:
+        target.mkdir()
+        target.chmod(0o755)
+        conf = target / '90-cache-maintenance.conf'
+        conf.write_text('[Unit]\nConditionPathExists=!' + str(HOLD / conf.name) + '\n')
+        conf.chmod(0o644)
     elif path == D:
         target.mkdir()
         target.chmod(0o755)
@@ -109,6 +116,9 @@ def prepare():
 def apply(group, undo=False):
     journal = json.loads((R / 'inventory').read_text())
     paths = GROUPS[group]
+    if group == 'backend':
+        _, expected, ino = journal[HOLD.name]
+        require(fingerprint(HOLD) == expected and HOLD.lstat().st_ino == ino)
     for path in reversed(paths) if undo else paths:
         old, new, ino = journal[path.name]
         current = fingerprint(path) if exists(path) else None
@@ -129,6 +139,11 @@ def apply(group, undo=False):
                 temp.replace(path)
         else:
             source = R / 'stage' / path.name
+            if group == 'hold':
+                if current == new and path.lstat().st_ino == ino:
+                    continue
+                if not exists(source):
+                    source = R / 'retired' / path.name
             require(current == old and fingerprint(source) == new and source.stat().st_ino == ino)
             source.replace(path)
         require((fingerprint(path) if exists(path) else None) == (old if undo else new))

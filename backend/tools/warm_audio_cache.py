@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 from botocore.exceptions import ClientError
-from tools.cache_fill import daily_budget, read_plan, write_plan
+from tools.cache_fill import commit_reservation, daily_budget, read_plan, write_plan
 from sqlalchemy import case
 from tools.cache_activity import activity
 from app.db.database import SessionLocal
@@ -94,11 +94,7 @@ def main(*, plan_only=False):
             if occupied + size > limit: continue
             if shutil.disk_usage(root).free-2*size<15000000000: break
             used+=size
-            temporary=ledger.with_suffix('.tmp')
-            with temporary.open('w') as output:
-                os.chmod(temporary,0o600);json.dump({'day':day,'reserved_bytes':used,'limit_bytes':budget},output)
-                output.flush();os.fsync(output.fileno())
-            temporary.replace(ledger)
+            commit_reservation(ledger, {'day': day, 'reserved_bytes': used, 'limit_bytes': budget})
             scratch=root/'warming.part'
             try:
                 response=storage.s3.get_object(Bucket=storage.bucket,Key=key,IfMatch=head['ETag'])
