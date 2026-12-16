@@ -1,3 +1,4 @@
+import MixWaveformSeek, { canShowMixWaveform } from './MixWaveformSeek';
 import DeviceVolumeControl from './DeviceVolumeControl';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -258,22 +259,26 @@ const Player: React.FC<PlayerProps> = ({
 
           {/* Progress */}
           <div className="px-6 pb-3 flex-shrink-0">
-            <input
-              type="range"
-              aria-label="Seek track"
-              min="0"
-              max={duration || 100}
-              value={currentTime}
-              onChange={handleSeekChange}
+            {canShowMixWaveform(currentSong, duration) ? (
+              <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} />
+            ) : (
+              <input
+                type="range"
+                aria-label="Seek track"
+                min="0"
+                max={duration || 100}
+                value={currentTime}
+                onChange={handleSeekChange}
 
 
 
 
-              className="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer slider mb-2"
-              style={{
-                background: `linear-gradient(to right, #ffffff 0%, #ffffff ${progressPercent}%, #4a5568 ${progressPercent}%, #4a5568 100%)`
-              }}
-            />
+                className="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer slider mb-2"
+                style={{
+                  background: `linear-gradient(to right, #ffffff 0%, #ffffff ${progressPercent}%, #4a5568 ${progressPercent}%, #4a5568 100%)`
+                }}
+              />
+            )}
             <div className="flex justify-between text-sm text-gray-400">
               <span>{formatTime(currentTime)}</span>
               <span>{formatTime(duration)}</span>

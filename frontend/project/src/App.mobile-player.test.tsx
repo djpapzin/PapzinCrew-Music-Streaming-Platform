@@ -181,3 +181,43 @@ it('expands the desktop mini-player on double-click without restarting playback 
   for(const control of bar.querySelectorAll('button,input'))fireEvent.doubleClick(control);
   expect(screen.queryByRole('dialog',{name:'Desktop Now Playing'})).toBeNull();
 });
+
+it('seeks the active native audio from the waveform without reloading, restarting, or duplicating playback', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+  const { CRUIZE_FRIDAY_47_AUDIO, CRUIZE_FRIDAY_47_DURATION } = await import('./lib/cruizeFriday47Peaks');
+  vi.mocked(fetch).mockResolvedValueOnce({
+    ok: true,
+    json: async () => [
+      { id: 68, title: 'Cruize Friday 47', availability: 'public', file_path: CRUIZE_FRIDAY_47_AUDIO, duration_seconds: 1212 },
+      { id: 69, title: 'Other mix', availability: 'public', file_path: CRUIZE_FRIDAY_47_AUDIO, duration_seconds: 1212 },
+    ],
+  } as Response);
+  render(<MemoryRouter><App /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Select Cruize Friday 47' }));
+  const audio = document.querySelector('audio')!;
+  Object.defineProperty(audio, 'duration', { configurable: true, value: CRUIZE_FRIDAY_47_DURATION });
+  act(() => audio.dispatchEvent(new Event('loadedmetadata')));
+  const wave = screen.getByTestId('mix-waveform');
+  const range = wave.querySelector('input')!;
+  const requests = vi.mocked(fetch).mock.calls.length;
+  const loads = vi.mocked(HTMLMediaElement.prototype.load).mock.calls.length;
+  const plays = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+  const src = audio.src;
+  for (const point of [12, 606, 1208]) {
+    fireEvent.change(range, { target: { value: String(point) } });
+    expect(audio.currentTime).toBe(point);
+    expect(audio.paused).toBe(false);
+  }
+  audio.currentTime = 104;
+  act(() => audio.dispatchEvent(new Event('timeupdate')));
+  expect(range.valueAsNumber).toBe(104);
+  expect(wave.querySelector('span')).toHaveStyle({ left: `${(104 / CRUIZE_FRIDAY_47_DURATION) * 100}%` });
+  expect(audio.src).toBe(src);
+  expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(plays);
+  expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(loads);
+  expect(fetch).toHaveBeenCalledTimes(requests);
+  expect(document.querySelectorAll('audio')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Select Other mix' }));
+  expect(screen.queryByTestId('mix-waveform')).toBeNull();
+  expect(dialog()!.querySelector('input[aria-label="Seek track"]')).toBeInTheDocument();
+});
