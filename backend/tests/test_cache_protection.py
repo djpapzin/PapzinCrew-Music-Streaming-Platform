@@ -214,3 +214,20 @@ def test_existing_ledger_gets_witness_and_audit_requires_it(state):
     (cache / LEDGER).unlink()
     with pytest.raises(RuntimeError):
         reserved(cache / LEDGER)
+
+
+@pytest.mark.parametrize('field', ['DropInPaths', 'NeedDaemonReload', 'ActiveState'])
+def test_loaded_startup_inhibitor(monkeypatch, field):
+    import runpy
+    import subprocess
+    check = runpy.run_path(str(DEPLOY / 'rollout.py'))['check_inhibitor']
+    calls = []
+    values = {'DropInPaths': str(check.__globals__['HOLD'] / '90-cache-maintenance.conf'),
+              'NeedDaemonReload': 'no', 'ActiveState': 'inactive'}
+    monkeypatch.setattr(subprocess, 'run', lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(subprocess, 'check_output', lambda args, **kw: values[args[3]])
+    check()
+    assert calls == [['/usr/bin/systemctl', 'daemon-reload']]
+    values[field] = 'unexpected'
+    with pytest.raises(RuntimeError):
+        check()

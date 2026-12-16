@@ -113,12 +113,25 @@ def prepare():
     os.sync()
 
 
+def check_inhibitor():
+    # The unit might already be loaded with the old conditions. Reload and
+    # verify the effective drop-in and stopped state before the first rename.
+    manager = '/usr/bin/systemctl'
+    subprocess.run([manager, 'daemon-reload'], check=True)
+    for field, expected in [('DropInPaths', str(HOLD / '90-cache-maintenance.conf')),
+                            ('NeedDaemonReload', 'no'), ('ActiveState', 'inactive')]:
+        value = subprocess.check_output([manager, 'show', '-p', field, '--value',
+                                         'papzincrew-backend.service'], text=True)
+        require(value.strip() == expected)
+
+
 def apply(group, undo=False):
     journal = json.loads((R / 'inventory').read_text())
     paths = GROUPS[group]
     if group == 'backend':
         _, expected, ino = journal[HOLD.name]
         require(fingerprint(HOLD) == expected and HOLD.lstat().st_ino == ino)
+        check_inhibitor()
     for path in reversed(paths) if undo else paths:
         old, new, ino = journal[path.name]
         current = fingerprint(path) if exists(path) else None
