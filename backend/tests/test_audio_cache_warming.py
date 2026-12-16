@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from botocore.exceptions import ClientError
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from tools import warm_audio_cache as warm
 
 
@@ -13,12 +15,16 @@ def job(tmp_path,monkeypatch):
     monkeypatch.setenv('AUDIO_CACHE_WARM_ENABLED','1')
     monkeypatch.setenv('AUDIO_CACHE_FILL_BYTES','10')
     monkeypatch.setenv('ANONYMOUS_STATS_DIR',str(tmp_path/'stats'))
-    db=MagicMock()
-    source='https://s3.us-east-005.backblazeb2.com/bucket/'
-    db.query.return_value.filter.return_value.order_by.return_value.all.return_value=[
-        SimpleNamespace(id=i,file_path=source+str(i),availability='public') for i in (1,2)]
-    session=MagicMock();session.__enter__.return_value=db
-    monkeypatch.setattr(warm,'SessionLocal',lambda:session)
+    engine = create_engine('sqlite://')
+    warm.Mix.__table__.create(engine)
+    db = Session(engine)
+    source = 'https://s3.us-east-005.backblazeb2.com/bucket/'
+    for i in (1, 2):
+        db.add(warm.Mix(id=i, file_path=source+str(i), availability='public',
+                        artist_id=1, title=str(i), duration_seconds=1, file_size_mb=1,
+                        quality_kbps=128, play_count=3-i))
+    db.commit()
+    monkeypatch.setattr(warm, 'SessionLocal', lambda: Session(engine))
     s3=MagicMock();s3.head_object.return_value={'ContentLength':6,'ETag':'"abcdef"'}
     s3.get_object.side_effect=lambda **kwargs:{'Body':io.BytesIO(b'123456')}
     storage=SimpleNamespace(s3=s3,bucket='bucket',endpoint_url='https://s3.us-east-005.backblazeb2.com')
@@ -55,6 +61,7 @@ def test_failed_mix_is_prioritized_without_expanding_daily_budget(job,monkeypatc
     root,s3,seed,db=job
     stats=root/'stats';stats.mkdir();(stats/'2026-10-30.json').write_text(json.dumps({'mixes':{'2':{'failures':1}}}))
     monkeypatch.setenv('ANONYMOUS_STATS_DIR',str(stats))
+    assert warm.activity()[1] == {2: 1}
     warm.main()
     assert s3.get_object.call_args.kwargs['Key']=='2'
     assert s3.get_object.call_count==1
@@ -63,8 +70,8 @@ def test_failed_mix_is_prioritized_without_expanding_daily_budget(job,monkeypatc
 
 def test_nonpublic_never_downloaded_even_if_selected(job):
     root,s3,seed,db=job
-    for mix in db.query.return_value.filter.return_value.order_by.return_value.all.return_value:
-        mix.availability='unlisted'
+    db.query(warm.Mix).update({'availability': 'unlisted'})
+    db.commit()
     warm.main()
     assert not s3.head_object.called and not s3.get_object.called
 
@@ -98,3 +105,28 @@ def test_service_and_quota_failures_still_stop_before_downloading(job,code,statu
 def test_source_bucket_boundary(url,expected):
     storage=SimpleNamespace(bucket='bucket',endpoint_url='https://s3.us-east-005.backblazeb2.com')
     assert warm.source_key(url,storage)==expected
+
+
+@pytest.mark.parametrize('field', ['attempts', 'starts', 'listen_ms', 'resumes'])
+def test_demand_precedes_popularity_and_cold_rows_are_excluded(job, field):
+    root, s3, seed, db = job
+    db.get(warm.Mix, 2).play_count = 0
+    db.commit()
+    assert [m[0] for m in warm.candidates(db, {})] == [1]
+    stats = root / 'stats/listener'
+    stats.mkdir(parents=True)
+    (stats / '2026-12-16.json').write_text(json.dumps({'mixes': {'2': {field: 1}}}))
+    warm.main()
+    assert s3.get_object.call_args.kwargs['Key'] == '2'
+
+
+def test_capacity_prevents_transfer_and_reservation(job, monkeypatch):
+    root, s3, seed, db = job
+    monkeypatch.setenv('AUDIO_CACHE_MAX_BYTES', '5')
+    warm.main()
+    assert not s3.get_object.called and not list(root.glob('fill-*.json'))
+    (root / ('a'*64 + '.audio')).write_bytes(b'123456')
+    s3.reset_mock()
+    with pytest.raises(RuntimeError, match='over capacity'):
+        warm.main()
+    assert not s3.head_object.called
