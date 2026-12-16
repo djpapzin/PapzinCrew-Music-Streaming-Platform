@@ -52,3 +52,55 @@ Switching origins can require users to sign in again if JWT secrets differ.
 To roll back only the VPS deployment, restore frontend routing to a verified
 healthy origin first, then disable the two Papzin Crew services. Preserve the
 database, B2 objects, environment file, and unrelated services.
+
+## Audio cache capacity and rollout prerequisites
+
+The seed and nightly fill paths enforce the smaller of AUDIO_CACHE_MAX_BYTES
+(default 5,000,000,000), AUDIO_CACHE_DISK_BYTES and the existing 12 GB ceiling.
+The cap counts unique stored .audio bytes. Temporary copies still require the
+existing disk headroom. No transcoding or change to transfer quotas is involved.
+The warmer stops over cap even when the daily download budget is exhausted.
+Only the top 100 eligible public candidates are considered. Listener activity
+and legacy reports from the latest two available daily buckets rank first,
+then lifetime play count. Cold tracks with no demand are excluded.
+
+**Deployment is blocked pending a reviewed VPS integration.** The existing
+dynamic warmer cannot clear immutable files. Do not grant capabilities to the
+warmer, API or network clients. The following are requirements for a separate
+managed deployment, with no live unit changes in this PR.
+
+- Ship the frontend recovery first. Verify a previously queued cached mix
+  resumes through the normal public playback route after eviction, including a
+  seek across range requests. Older open clients need a refresh before testing.
+- Order three required stages for each timer run. Start with the unprivileged
+  `python -m tools.warm_audio_cache --plan`, then the isolated eviction service,
+  then the normal unprivileged `python -m tools.warm_audio_cache`. Stop on failure.
+  Share the cache directory, stats path, enable switch, capacity settings and
+  AUDIO_CACHE_FILL_BYTES across all three. Planning checks metadata for the first
+  eligible uncached demand hit and writes warm-plan.json without reserving or
+  downloading bytes. Eviction rechecks the UTC day, demand, manifest and remaining
+  budget before allowing extra space. The warmer prioritizes the planned ID and
+  rechecks eligibility and limits. Keep the plan and ledgers mutable.
+- Run `python -m tools.evict_audio_cache` as an isolated Linux 64-bit oneshot
+  required by and ordered before each warm run, under the same dynamic user
+  with the same state directory. Pass only the enable switch, paths and limits
+  shared with the warmer. Use trusted read-only code and interpreter paths,
+  no backend environment file, no network, and only CAP_LINUX_IMMUTABLE in
+  the bounding and ambient sets. Restrict writes to the cache and read the
+  anonymous aggregates read-only. Validate the sandbox and ownership on a
+  disposable protected cache before rollout.
+- Coordinate the external cache-protect job by holding seed.lock shared
+  across its audio scan and chattr +i pass (wrap that entire operation with
+  `flock --shared "$AUDIO_CACHE_DIR/seed.lock"` under the cache owner, using
+  the same lock inode as the helper). Release it before acquiring
+  warm.lock. Keep path and timer protection enabled. Eviction holds warm.lock
+  then seed.lock exclusively. It clears only the victim's immutable bit by
+  descriptor, tries to restore it on unlink failure, and atomically removes
+  all aliases. Never reset fill or egress ledgers. A crash can leave an
+  unadvertised file. Recheck protection and manifest backups after recovery.
+- Recency uses the latest retained anonymous playback day across aliases,
+  with filesystem access time for ties and missing history. This is approximate
+  on relatime mounts. An active shared stream lock stops eviction. Check range
+  playback and fallback for stale cache URLs before enabling the job. Verify
+  total audio bytes, retained protection, aliases and daily reservations after
+  the first run. On failure stop the rollout and keep serving existing audio.

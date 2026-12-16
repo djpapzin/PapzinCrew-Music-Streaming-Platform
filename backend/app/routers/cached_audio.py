@@ -96,16 +96,26 @@ def cached_audio(mix_id: int, source_version: str, request: Request, db: Session
     media_type = item.get('content_type', 'application/octet-stream')
     if request.method == 'HEAD':
         return Response(status_code=status, headers=headers, media_type=media_type)
-    reserve_egress(length)
-    if download and start == 0:
-        try:
-            db.query(Mix).filter(Mix.id == mix_id).update({Mix.download_count: func.coalesce(Mix.download_count, 0) + 1}, synchronize_session=False)
-            db.commit()
-            record_download_activity(mix_id, 'test' if request.query_params.get('activity') == 'test' else 'listener')
-        finally:
-            db.close()
+    # Pin the inode before returning headers, including during cache maintenance.
+    try:
+        audio = item['path'].open('rb')
+    except FileNotFoundError:
+        raise HTTPException(404, 'Cached audio unavailable')
+    try:
+        fcntl.flock(audio, fcntl.LOCK_SH)
+        reserve_egress(length)
+        if download and start == 0:
+            try:
+                db.query(Mix).filter(Mix.id == mix_id).update({Mix.download_count: func.coalesce(Mix.download_count, 0) + 1}, synchronize_session=False)
+                db.commit()
+                record_download_activity(mix_id, 'test' if request.query_params.get('activity') == 'test' else 'listener')
+            finally:
+                db.close()
+    except BaseException:
+        audio.close()
+        raise
     def chunks():
-        with item['path'].open('rb') as audio:
+        with audio:
             audio.seek(start); remaining = length
             while remaining:
                 chunk = audio.read(min(65536, remaining))
