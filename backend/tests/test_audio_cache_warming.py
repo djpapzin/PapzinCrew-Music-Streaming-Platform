@@ -198,7 +198,7 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
     if reason == 'expired':
         warm.write_plan(root, {**plan, 'day': '2000-01-01'})
     elif reason == 'budget':
-        warm.daily_budget(root)[1].write_text('{"reserved_bytes":5}')
+        warm.commit_reservation(warm.daily_budget(root)[1], {'reserved_bytes': 5})
     elif reason == 'already seeded':
         (root / 'manifest.json').write_text(json.dumps({'2': {
             'sha256': audio.stem, 'version': plan['version'], 'size': 6}}))

@@ -155,7 +155,9 @@ def reservation(kind, data):
     return used
 
 
-def run(cache, backup, owner, audit=False):
+def run(cache, backup, owner, audit=False, bootstrap=False):
+    if bootstrap:
+        require(not audit and not lookup(backup, 'bootstrap-v1.json'))
     snapshot = {'reservations': {}}
     for kind, resource in [('manifest', 'seed'), ('fill', 'warm'), ('egress', 'egress')]:
         # Never wait for warm while holding seed. Manifest restoration needs
@@ -170,8 +172,10 @@ def run(cache, backup, owner, audit=False):
                 if not live:
                     require(not shared)
                     saved = read(backup, 'manifest.json', ROOT)
-                    restored = {k: v for k, v in saved.items() if k != '12'
-                                and sizes.get(v['sha256']) == v['size']}
+                    # The legacy exclusion must not silently drop a live alias.
+                    require('12' not in saved)
+                    restored = {k: v for k, v in saved.items()
+                                if sizes.get(v['sha256']) == v['size']}
                     publish(cache, 'manifest.json', owner, restored, restore=True)
                 rows = read(cache, 'manifest.json', owner)
                 for row in rows.values():
@@ -217,12 +221,13 @@ def run(cache, backup, owner, audit=False):
                     used = reservation(kind, data)
                     require(used >= previous)
                     if name == active and latest != active:
-                        require(not audit)
+                        require(bootstrap)
                         os.setxattr(cache, key, active.encode('ascii'))
                         os.fsync(cache)
                     if mark != data:
                         require(not audit)
                         if mark is None:
+                            require(bootstrap)
                             publish(cache, witness, owner, data, restore=True)
                         else:
                             # Legacy writers can advance a ledger during migration.
@@ -240,6 +245,8 @@ def run(cache, backup, owner, audit=False):
                         require(saved == data)
                     elif data != saved:
                         publish(backup, name, ROOT, data, restore=False)
+    if bootstrap:
+        publish(backup, 'bootstrap-v1.json', ROOT, {'complete': True}, restore=True)
     if not audit:
         publish(backup, 'protection-status.json', ROOT,
                 dict(protected_audio_files=len(sizes), metadata_backup=True,
@@ -248,7 +255,7 @@ def run(cache, backup, owner, audit=False):
 
 
 def main():
-    require(sys.argv[1:] in ([], ['--audit']))
+    require(sys.argv[1:] in ([], ['--audit'], ['--bootstrap']))
     user = pwd.getpwnam('papzincrew-backend')
     owner = user.pw_uid, user.pw_gid
     require(all(owner) and PUBLIC.resolve(strict=True) == CACHE)
@@ -258,8 +265,9 @@ def main():
         st = os.fstat(directory)
         require((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (*identity, 0o700))
     require(os.path.samestat(PUBLIC.stat(), os.fstat(cache)))
-    snapshot = run(cache, backup, owner, len(sys.argv) > 1)
-    if len(sys.argv) > 1:
+    audit = sys.argv[1:] == ['--audit']
+    snapshot = run(cache, backup, owner, audit, sys.argv[1:] == ['--bootstrap'])
+    if audit:
         print(json.dumps(snapshot))
 
 

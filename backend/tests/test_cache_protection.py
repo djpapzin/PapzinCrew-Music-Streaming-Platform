@@ -29,7 +29,7 @@ def state(tmp_path, monkeypatch):
     put(cache / LEDGER, {'reserved_bytes': 8})
     c, b = [os.open(d, os.O_DIRECTORY) for d in (cache, backup)]
     try:
-        yield cache, backup, lambda audit=False: p.run(c, b, OWNER, audit)
+        yield cache, backup, lambda audit=False: p.run(c, b, OWNER, audit, not audit and not (backup / "bootstrap-v1.json").exists())
     finally:
         os.close(c)
         os.close(b)
@@ -210,8 +210,10 @@ def test_existing_ledger_gets_witness_and_audit_requires_it(state):
     witness.unlink()
     with pytest.raises(RuntimeError):
         run(True)
-    run()
+    with pytest.raises(RuntimeError):
+        run()
     (cache / LEDGER).unlink()
+    put(witness, {"reserved_bytes": 8})
     with pytest.raises(RuntimeError):
         reserved(cache / LEDGER)
 
@@ -242,3 +244,22 @@ def test_initialized_period_survives_loss_of_both_files(tmp_path):
     with pytest.raises(RuntimeError, match='initialized'):
         reserved(ledger)
     assert reserved(tmp_path / 'fill-2026-12-17.json') == 0
+
+
+def test_excluded_alias_stops_restore_without_discarding_backup(state):
+    cache, backup, run = state
+    (cache / 'manifest.json').unlink()
+    put(backup / 'manifest.json', {'12': {'sha256': 'a' * 64, 'size': 42}})
+    with pytest.raises(RuntimeError):
+        run()
+    assert '12' in json.loads((backup / 'manifest.json').read_text())
+    assert not (cache / 'manifest.json').exists()
+
+
+def test_missing_witness_is_not_a_fresh_period(tmp_path):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / 'fill-2026-12-16.json'
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    (tmp_path / ('.spent-' + ledger.name)).unlink()
+    with pytest.raises(RuntimeError):
+        reserved(ledger)

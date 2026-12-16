@@ -74,7 +74,8 @@ def initialized(ledger):
 def reserved(ledger):
     # Caller holds the per-resource lock. Never reset to zero on partial loss.
     witness = ledger.with_name('.spent-' + ledger.name)
-    if initialized(ledger) and not os.path.lexists(ledger):
+    known = initialized(ledger)
+    if known != os.path.lexists(ledger) or known != os.path.lexists(witness):
         raise RuntimeError('Missing initialized cache reservation')
     amounts = []
     for path in (ledger, witness):
@@ -85,7 +86,7 @@ def reserved(ledger):
         if type(value) is not int or value < 0:
             raise ValueError('Invalid cache reservation')
         amounts.append(value)
-    if amounts[0] < amounts[1] or (os.path.lexists(witness) and not os.path.lexists(ledger)):
+    if amounts[0] != amounts[1]:
         raise RuntimeError('Missing or regressed cache reservation')
     return amounts[0]
 

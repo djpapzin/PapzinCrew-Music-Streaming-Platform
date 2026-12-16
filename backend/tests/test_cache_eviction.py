@@ -32,7 +32,7 @@ def cache(tmp_path, monkeypatch):
     manifest['4'] = manifest['1']
     manifest['5'] = manifest['2']
     (tmp_path / 'manifest.json').write_text(json.dumps(manifest))
-    (tmp_path / 'fill-2026-12-16.json').write_text('{"reserved_bytes":123}')
+    (tmp_path / 'fill-2020-01-01.json').write_text('{"reserved_bytes":123}')
     stats = tmp_path / 'stats/listener'
     stats.mkdir(parents=True)
     for day, ident in enumerate([1, 2, 3, 4], 10):
@@ -57,7 +57,7 @@ def test_only_oldest_digest_unprotected_and_all_its_aliases_removed(cache, monke
     assert calls == [64]
     assert a.exists() and c.exists() and not b.exists()
     assert set(json.loads((a.parent / 'manifest.json').read_text())) == {'1', '3', '4'}
-    assert (a.parent / 'fill-2026-12-16.json').read_text() == '{"reserved_bytes":123}'
+    assert (a.parent / 'fill-2020-01-01.json').read_text() == '{"reserved_bytes":123}'
 
 
 def test_failed_unlink_restores_protection_and_manifest(cache, monkeypatch):
