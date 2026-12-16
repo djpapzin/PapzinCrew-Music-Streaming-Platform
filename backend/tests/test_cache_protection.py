@@ -158,3 +158,19 @@ def test_partial_rollback_refuses_foreign_file(tmp_path, monkeypatch):
     apply('chain', True)
     apply('chain', True)
     assert (tmp_path / 'retired/new').read_text() == 'expected'
+
+
+@pytest.mark.parametrize('policy', ['yes', 'no'])
+def test_global_download_disable_fails_approved_policy(monkeypatch, policy):
+    import runpy
+    probe = runpy.run_path(str(DEPLOY / 'probe.py'))['probe']
+    version = 'a' * 24
+    row = {'id': 1, 'availability': 'public', 'allow_downloads': policy,
+           'cached_audio_url': '/tracks/1/cached/' + version}
+    items = iter([{'database': {'reachable': True}}, {'total_tracks': 1}, row])
+    monkeypatch.setitem(probe.__globals__, 'metadata', lambda url: next(items))
+    responses = iter([b'HTTP/2 206\r\nContent-Type: audio/mp4\r\nContent-Range: bytes 0-1023/1234\r\n\r\n1024',
+                      b'HTTP/2 503\r\n\r\n0'])
+    monkeypatch.setitem(probe.__globals__, 'curl', lambda *args: next(responses))
+    with pytest.raises(RuntimeError, match='Probe failed'):
+        probe('local', 'local', '1', version, policy)

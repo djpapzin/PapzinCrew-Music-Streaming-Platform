@@ -1,4 +1,6 @@
-"""Bounded probes. Arguments are trusted origin bases and public numeric IDs."""
+"""Ops probes for the downloads-on release. A global 503 is policy drift.
+Use trusted origin bases and public numeric IDs only.
+"""
 import json
 import re
 import subprocess
