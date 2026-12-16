@@ -1,4 +1,5 @@
 """Shared daily accounting and bounded handoff to the offline eviction job."""
+import errno
 import json
 import os
 import re
@@ -54,9 +55,27 @@ def read_json(path):
         return json.load(stream)
 
 
+def period_key(ledger):
+    return 'user.papzincrew.' + ledger.name.split('-')[0]
+
+
+def initialized(ledger):
+    try:
+        latest = os.getxattr(ledger.parent, period_key(ledger), follow_symlinks=False).decode('ascii')
+    except OSError as exc:
+        if exc.errno != errno.ENODATA:
+            raise
+        return False
+    if latest > ledger.name:
+        raise RuntimeError('Cache accounting period regressed')
+    return latest == ledger.name
+
+
 def reserved(ledger):
     # Caller holds the per-resource lock. Never reset to zero on partial loss.
     witness = ledger.with_name('.spent-' + ledger.name)
+    if initialized(ledger) and not os.path.lexists(ledger):
+        raise RuntimeError('Missing initialized cache reservation')
     amounts = []
     for path in (ledger, witness):
         if not os.path.lexists(path):
@@ -76,6 +95,10 @@ def commit_reservation(ledger, data):
     # An interruption between renames blocks transfers pending reconciliation.
     directory = os.open(ledger.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # Directory xattrs survive loss of both individual reservation files.
+        if not initialized(ledger):
+            os.setxattr(directory, period_key(ledger), ledger.name.encode('ascii'))
+            os.fsync(directory)
         for path in (ledger.with_name('.spent-' + ledger.name), ledger):
             with tempfile.NamedTemporaryFile(dir=ledger.parent, mode='w', delete=False) as out:
                 json.dump(data, out)

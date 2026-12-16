@@ -231,3 +231,14 @@ def test_loaded_startup_inhibitor(monkeypatch, field):
     values[field] = 'unexpected'
     with pytest.raises(RuntimeError):
         check()
+
+
+def test_initialized_period_survives_loss_of_both_files(tmp_path):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / 'fill-2026-12-16.json'
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    ledger.unlink()
+    (tmp_path / ('.spent-' + ledger.name)).unlink()
+    with pytest.raises(RuntimeError, match='initialized'):
+        reserved(ledger)
+    assert reserved(tmp_path / 'fill-2026-12-17.json') == 0

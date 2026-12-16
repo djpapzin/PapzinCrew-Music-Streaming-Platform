@@ -3,6 +3,7 @@ Only cooperating writers, no nested mounts. No environment path overrides.
 """
 import array
 import ctypes
+import errno
 import fcntl
 import json
 import os
@@ -183,7 +184,19 @@ def run(cache, backup, owner, audit=False):
                     publish(backup, 'manifest.json', ROOT, rows, restore=False)
                 continue
             with lock(cache, 'seed.lock', owner, fcntl.LOCK_SH, False):
+                now = datetime.now(timezone.utc)
+                active = f'fill-{now:%Y-%m-%d}.json' if kind == 'fill' else f'egress-{now:%Y-%m}.json'
+                key = 'user.papzincrew.' + kind
+                try:
+                    latest = os.getxattr(cache, key).decode('ascii')
+                    require(latest <= active)
+                except OSError as exc:
+                    if exc.errno != errno.ENODATA:
+                        raise
+                    latest = None
                 names = {n.removeprefix('.spent-') for n in os.listdir(cache)}
+                if latest:
+                    names.add(latest)
                 for name in names | set(os.listdir(backup)):
                     if not name.startswith(kind + '-') or not name.endswith('.json'):
                         continue
@@ -196,8 +209,6 @@ def run(cache, backup, owner, audit=False):
                     if mark is not None:
                         previous = max(previous, reservation(kind, mark))
                     if not lookup(cache, name):
-                        now = datetime.now(timezone.utc)
-                        active = f'fill-{now:%Y-%m-%d}.json' if kind == 'fill' else f'egress-{now:%Y-%m}.json'
                         # An asynchronous backup cannot prove the latest spend.
                         require(not audit and name != active and saved is not None)
                         require(reservation(kind, saved) >= previous)
@@ -205,6 +216,10 @@ def run(cache, backup, owner, audit=False):
                     data = read(cache, name, owner)
                     used = reservation(kind, data)
                     require(used >= previous)
+                    if name == active and latest != active:
+                        require(not audit)
+                        os.setxattr(cache, key, active.encode('ascii'))
+                        os.fsync(cache)
                     if mark != data:
                         require(not audit)
                         if mark is None:

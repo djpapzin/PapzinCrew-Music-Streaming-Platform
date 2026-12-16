@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from botocore.exceptions import ClientError
 from tools.cache_fill import commit_reservation, daily_budget, read_plan, write_plan
 from sqlalchemy import case
@@ -33,6 +34,19 @@ def candidates(db, demand):
             for m in query.order_by(*order).limit(100).all()]
 
 
+def acquire_warm(fd, timeout=30):
+    # PathChanged may launch the protector just as eviction finishes.
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Cache warm lock busy') from exc
+            time.sleep(0.1)
+
+
 def main(*, plan_only=False):
     if os.getenv('AUDIO_CACHE_WARM_ENABLED') != '1':
         print('Cache warming disabled'); return
@@ -42,10 +56,7 @@ def main(*, plan_only=False):
             fcntl.flock(lock, fcntl.LOCK_EX)
             write_plan(root, {})
         else:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise RuntimeError('Cache warm lock busy') from exc
+            acquire_warm(lock)
         day, ledger, budget, used = daily_budget(root)
         limit = capacity_bytes()
         occupied = sum(p.stat().st_size for p in root.glob('*.audio'))

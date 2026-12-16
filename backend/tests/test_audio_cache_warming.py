@@ -213,4 +213,14 @@ def test_busy_warm_is_failure(job):
     with (job[0] / 'warm.lock').open() as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         with pytest.raises(RuntimeError, match='busy'):
-            warm.main()
+            with (job[0] / 'warm.lock').open() as other:
+                warm.acquire_warm(other, timeout=0)
+
+
+def test_short_protector_contention_is_retried(job, monkeypatch):
+    import fcntl
+    with (job[0] / 'warm.lock').open() as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        monkeypatch.setattr(warm.time, 'sleep', lambda _: fcntl.flock(holder, fcntl.LOCK_UN))
+        warm.main()
+    assert job[1].get_object.called
