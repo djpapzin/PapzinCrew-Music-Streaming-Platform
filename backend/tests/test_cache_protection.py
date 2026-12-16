@@ -122,3 +122,39 @@ def test_unit_boundaries():
     assert 'CAP_' not in warm + plan
     assert 'mkdir /var/lib/papzincrew/audio-cache/.running' in plan
     assert 'ExecStartPost=/usr/bin/rmdir /var/lib/papzincrew/audio-cache/.running' in warm
+
+
+@pytest.mark.parametrize('status,size,ok', [(200, 1024, False), (206, 1023, False), (206, 1024, True)])
+def test_final_range(monkeypatch, status, size, ok):
+    import runpy
+    headers = runpy.run_path(str(DEPLOY / 'probe.py'))['headers']
+    response = (f'HTTP/2 307\r\n\r\nHTTP/2 {status}\r\nContent-Type: audio/mp4\r\n'
+                f'Content-Range: bytes 0-1023/1234\r\n\r\n{size}').encode()
+    monkeypatch.setitem(headers.__globals__, 'curl', lambda *args: response)
+    if ok:
+        headers('fixture', False)
+    else:
+        with pytest.raises(RuntimeError):
+            headers('fixture', False)
+
+
+def test_partial_rollback_refuses_foreign_file(tmp_path, monkeypatch):
+    import runpy
+    apply = runpy.run_path(str(DEPLOY / 'rollout.py'))['apply']
+    env = apply.__globals__
+    monkeypatch.setitem(env, 'R', tmp_path)
+    new = tmp_path / 'new'
+    monkeypatch.setitem(env, 'GROUPS', {'chain': [new, tmp_path / 'missing']})
+    (tmp_path / 'retired').mkdir()
+    new.write_text('expected')
+    put(tmp_path / 'inventory', {'new': [None, env['fingerprint'](new), new.stat().st_ino],
+                                 'missing': [None, [], 0]})
+    new.write_text('foreign')
+    with pytest.raises(RuntimeError):
+        apply('chain', True)
+    assert new.read_text() == 'foreign'
+    new.write_text('expected')
+    monkeypatch.setattr(os, 'sync', lambda: None)
+    apply('chain', True)
+    apply('chain', True)
+    assert (tmp_path / 'retired/new').read_text() == 'expected'

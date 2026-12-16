@@ -140,6 +140,7 @@ def audio(cache, owner, audit):
                 verify(cache, name, fd, owner)
                 flags[0] |= 16
                 fcntl.ioctl(fd, 0x40086602, flags)
+                flags[0] = 0
                 fcntl.ioctl(fd, 0x80086601, flags)
             require(flags[0] & 16)
             sizes[name[:-6]] = os.fstat(fd).st_size

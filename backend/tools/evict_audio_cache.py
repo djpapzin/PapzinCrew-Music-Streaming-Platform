@@ -48,8 +48,7 @@ def remove(path, expected, manifest, remaining, original):
     try:
         current = os.fstat(fd)
         check_file(current)
-        if (not os.path.samestat(current, expected) or current.st_nlink != 1
-                or not stat.S_ISREG(current.st_mode) or current.st_uid != os.geteuid()):
+        if not os.path.samestat(current, expected):
             raise RuntimeError('Unsafe eviction target')
         # Skip active range responses. Never evict a newer file in their place.
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
