@@ -8,6 +8,17 @@ import pytest
 from tools import evict_audio_cache as eviction
 
 
+@pytest.fixture(autouse=True)
+def private_files(tmp_path):
+    previous = os.umask(0o077)
+    try:
+        for name in ('warm.lock', 'seed.lock'):
+            (tmp_path / name).touch()
+        yield
+    finally:
+        os.umask(previous)
+
+
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
     monkeypatch.setenv('AUDIO_CACHE_DIR', str(tmp_path))
@@ -36,7 +47,7 @@ def test_only_oldest_digest_unprotected_and_all_its_aliases_removed(cache, monke
     def ioctl(fd, op, flags):
         assert os.path.samestat(os.fstat(fd), b.stat())
         if op == eviction.GETFLAGS:
-            flags[0] = eviction.IMMUTABLE | 64
+            flags[0] = calls[-1] if calls else eviction.IMMUTABLE | 64
         else:
             calls.append(flags[0])
 
@@ -55,7 +66,7 @@ def test_failed_unlink_restores_protection_and_manifest(cache, monkeypatch):
 
     def ioctl(fd, op, flags):
         if op == eviction.GETFLAGS:
-            flags[0] = eviction.IMMUTABLE
+            flags[0] = flags_set[-1] if flags_set else eviction.IMMUTABLE
         else:
             flags_set.append(flags[0])
 
@@ -137,3 +148,23 @@ def test_corrupt_manifest_fails_closed(cache):
         eviction.main()
     assert all(path.exists() for path in cache)
     assert manifest.read_text() == '{'
+
+
+@pytest.mark.parametrize('name', ['warm.lock', 'seed.lock', 'manifest.json'])
+def test_unsafe_control_file(cache, name):
+    path = cache[0].parent / name
+    path.chmod(0o640)
+    with pytest.raises(RuntimeError):
+        eviction.main()
+    assert all(p.exists() for p in cache)
+
+
+def test_silent_clear_failure(cache, monkeypatch):
+    def stuck(fd, op, flags):
+        flags[0] = eviction.IMMUTABLE
+
+    monkeypatch.setattr(fcntl, 'ioctl', stuck)
+    with pytest.raises(RuntimeError, match='flag change'):
+        eviction.main()
+    assert all(p.exists() for p in cache)
+    assert len(json.loads((cache[0].parent / 'manifest.json').read_text())) == 5

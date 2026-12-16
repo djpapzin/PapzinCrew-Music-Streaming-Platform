@@ -6,11 +6,12 @@ import os
 import re
 import stat
 import tempfile
+from contextlib import contextmanager
 from datetime import date
 
 from app.services.audio_cache import capacity_bytes, directory
 from tools.cache_activity import activity
-from tools.cache_fill import daily_budget, read_plan
+from tools.cache_fill import check_file, daily_budget, read_json, read_plan
 
 # Linux FS_IOC_{GET,SET}FLAGS on 64-bit arm64/x86_64. Use the pinned
 # descriptor for chattr -i/+i so a substituted pathname cannot redirect it.
@@ -19,12 +20,35 @@ SETFLAGS = 0x40086602
 IMMUTABLE = 0x10
 
 
+@contextmanager
+def locked(path):
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        info = os.fstat(fd)
+        check_file(info)
+        if info.st_size or not os.path.samestat(info, path.lstat()):
+            raise RuntimeError('Cache lock changed')
+        yield
+    finally:
+        os.close(fd)
+
+
+def set_flags(fd, value):
+    flags = array.array('I', [value])
+    fcntl.ioctl(fd, SETFLAGS, flags)
+    flags[0] = value ^ IMMUTABLE
+    fcntl.ioctl(fd, GETFLAGS, flags)
+    if (flags[0] ^ value) & IMMUTABLE:
+        raise RuntimeError('Immutable flag change failed')
+
+
 def remove(path, expected, manifest, remaining, original):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         current = os.fstat(fd)
-        if (not os.path.samestat(current, expected) or current.st_nlink != 1
-                or not stat.S_ISREG(current.st_mode) or current.st_uid != os.geteuid()):
+        check_file(current)
+        if not os.path.samestat(current, expected):
             raise RuntimeError('Unsafe eviction target')
         # Skip active range responses. Never evict a newer file in their place.
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -35,17 +59,18 @@ def remove(path, expected, manifest, remaining, original):
         # run may leave an orphan, but never advertises a missing object.
         publish(manifest, remaining)
         try:
-            if immutable:
-                flags[0] &= ~IMMUTABLE
-                fcntl.ioctl(fd, SETFLAGS, flags)
             try:
+                if not os.path.samestat(path.lstat(), current):
+                    raise RuntimeError('Eviction target changed')
+                if immutable:
+                    set_flags(fd, flags[0] & ~IMMUTABLE)
+                check_file(os.fstat(fd))
                 if not os.path.samestat(path.lstat(), current):
                     raise RuntimeError('Eviction target changed')
                 path.unlink()
             except BaseException:
                 if immutable:
-                    flags[0] |= IMMUTABLE
-                    fcntl.ioctl(fd, SETFLAGS, flags)
+                    set_flags(fd, flags[0])
                 raise
         except BaseException:
             publish(manifest, original)
@@ -69,11 +94,12 @@ def trim(root, limit, played, plan=None):
         if (not re.fullmatch('[0-9a-f]{64}', path.stem) or not stat.S_ISREG(info.st_mode)
                 or info.st_nlink != 1 or info.st_uid != os.geteuid()):
             raise RuntimeError('Unexpected audio cache file')
+        check_file(info)
         files[path.stem] = info
     total = sum(info.st_size for info in files.values())
     manifest = root / 'manifest.json'
     try:
-        data = json.loads(manifest.read_text())
+        data = read_json(manifest)
     except FileNotFoundError:
         # The first seed can stop between the audio rename and publication.
         data = {}
@@ -113,11 +139,11 @@ def main():
     if os.getenv('AUDIO_CACHE_WARM_ENABLED') != '1':
         return
     root = directory()
-    if not root.exists():
-        return
-    with (root / 'warm.lock').open('a') as warm, (root / 'seed.lock').open('a') as seed:
-        fcntl.flock(warm, fcntl.LOCK_EX)
-        fcntl.flock(seed, fcntl.LOCK_EX)
+    info = root.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700
+            or info.st_uid != os.geteuid() or info.st_gid != os.getegid()):
+        raise RuntimeError('Unsafe cache directory')
+    with locked(root / 'warm.lock'), locked(root / 'seed.lock'):
         limit = capacity_bytes()
         day, _, budget, used = daily_budget(root)
         plan = read_plan(root, day, min(limit, budget - used))

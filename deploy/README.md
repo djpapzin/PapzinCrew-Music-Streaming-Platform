@@ -83,7 +83,8 @@ managed deployment, with no live unit changes in this PR.
   rechecks eligibility and limits. Keep the plan and ledgers mutable.
 - Run `python -m tools.evict_audio_cache` as an isolated Linux 64-bit oneshot
   required by and ordered before each warm run, under the same dynamic user
-  with the same state directory. Pass only the enable switch, paths and limits
+  with only the physical audio-cache and read-only anonymous-stats subdirectories
+  bound into a private /var/lib (see cache/). Pass only the enable switch, paths and limits
   shared with the warmer. Use trusted read-only code and interpreter paths,
   no backend environment file, no network, and only CAP_LINUX_IMMUTABLE in
   the bounding and ambient sets. Restrict writes to the cache and read the
