@@ -44,8 +44,8 @@ def main(*, plan_only=False):
         else:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
+            except BlockingIOError as exc:
+                raise RuntimeError('Cache warm lock busy') from exc
         day, ledger, budget, used = daily_budget(root)
         limit = capacity_bytes()
         occupied = sum(p.stat().st_size for p in root.glob('*.audio'))

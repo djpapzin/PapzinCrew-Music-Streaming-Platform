@@ -1,3 +1,4 @@
+import os
 import io
 import json
 from types import SimpleNamespace
@@ -7,6 +8,17 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from tools import warm_audio_cache as warm
+
+
+@pytest.fixture(autouse=True)
+def private_files(tmp_path):
+    previous = os.umask(0o077)
+    try:
+        for name in ('warm.lock', 'seed.lock'):
+            (tmp_path / name).touch()
+        yield
+    finally:
+        os.umask(previous)
 
 
 @pytest.fixture
@@ -193,3 +205,11 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
         assert plan == {}
     evict_audio_cache.main()
     assert audio.exists() and not s3.get_object.called
+
+
+def test_busy_warm_is_failure(job):
+    import fcntl
+    with (job[0] / 'warm.lock').open() as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        with pytest.raises(RuntimeError, match='busy'):
+            warm.main()

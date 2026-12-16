@@ -1,0 +1,124 @@
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+DEPLOY = Path(__file__).resolve().parents[2] / 'deploy/cache'
+spec = importlib.util.spec_from_file_location('protector', DEPLOY / 'protect-cache.py')
+p = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+OWNER = os.geteuid(), os.getegid()
+LEDGER = 'fill-2026-12-16.json'
+
+
+def put(path, data):
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch):
+    cache, backup = tmp_path / 'cache', tmp_path / 'backup'
+    cache.mkdir()
+    backup.mkdir()
+    monkeypatch.setattr(p, 'ROOT', OWNER)
+    put(cache / 'manifest.json', {})
+    put(cache / LEDGER, {'reserved_bytes': 8})
+    c, b = [os.open(d, os.O_DIRECTORY) for d in (cache, backup)]
+    try:
+        yield cache, backup, lambda audit=False: p.run(c, b, OWNER, audit)
+    finally:
+        os.close(c)
+        os.close(b)
+
+
+def test_backup_and_audit(state):
+    cache, backup, run = state
+    run()
+    assert len(list(cache.glob('*.lock'))) == 3
+    assert run(True)['reservations'] == {LEDGER: 8}
+    put(cache / LEDGER, {'reserved_bytes': 7})
+    with pytest.raises(RuntimeError):
+        run()
+    assert json.loads((backup / LEDGER).read_text())['reserved_bytes'] == 8
+
+
+@pytest.mark.parametrize('bad', ['symlink', 'hardlink', 'mode', 'fifo', 'directory'])
+def test_reject_unsafe_lock(state, bad):
+    cache, _, run = state
+    path = cache / 'seed.lock'
+    target = cache / 'untouched'
+    put(target, {})
+    if bad == 'symlink':
+        path.symlink_to(target)
+    elif bad == 'hardlink':
+        os.link(target, path)
+    elif bad == 'mode':
+        path.touch()
+        path.chmod(0o640)
+    elif bad == 'fifo':
+        os.mkfifo(path)
+    else:
+        path.mkdir()
+    with pytest.raises(RuntimeError):
+        run()
+    assert target.read_text() == '{}'
+
+
+def test_random_temp_collision(state, monkeypatch):
+    cache, backup, run = state
+    monkeypatch.setattr(p.secrets, 'token_hex', lambda n: 'collision')
+    target = cache / LEDGER
+    (backup / '.backup-collision').symlink_to(target)
+    with pytest.raises(FileExistsError):
+        run()
+    assert json.loads(target.read_text()) == {'reserved_bytes': 8}
+
+
+@pytest.mark.parametrize('race', ['symlink', 'reservation'])
+def test_no_clobber_restore(state, monkeypatch, race):
+    cache, backup, run = state
+    run()
+    path = cache / LEDGER
+    path.unlink()
+    target = backup / LEDGER
+    (cache / (LEDGER + '.restore-tmp')).symlink_to(target)
+    sync = os.fsync
+
+    def interrupt(fd):
+        sync(fd)
+        if os.fstat(fd).st_nlink == 0:
+            if race == 'symlink':
+                path.symlink_to(target)
+            else:
+                put(path, {'reserved_bytes': 19})
+
+    monkeypatch.setattr(os, 'fsync', interrupt)
+    with pytest.raises(OSError):
+        run()
+    assert json.loads(target.read_text())['reserved_bytes'] == 8
+    assert path.is_symlink() if race == 'symlink' else json.loads(path.read_text())['reserved_bytes'] == 19
+
+
+def test_readback_required(state, monkeypatch):
+    cache, backup, run = state
+    put(cache / ('a' * 64 + '.audio'), {})
+    monkeypatch.setattr(fcntl, 'ioctl', lambda fd, op, flags: flags.__setitem__(0, 0))
+    with pytest.raises(RuntimeError):
+        run()
+    assert not (backup / 'protection-status.json').exists()
+
+
+def test_unit_boundaries():
+    evict = (DEPLOY / 'papzincrew-cache-evict.service').read_text()
+    plan = (DEPLOY / 'papzincrew-cache-plan.service').read_text()
+    warm = (DEPLOY / '10-cache.conf').read_text()
+    assert 'backend.env' not in evict and 'StateDirectory=' not in evict
+    assert 'TemporaryFileSystem=/var/lib:ro' in evict and 'PrivateNetwork=yes' in evict
+    assert 'AmbientCapabilities=CAP_LINUX_IMMUTABLE' in evict
+    assert 'CAP_' not in warm + plan
+    assert 'mkdir /var/lib/papzincrew/audio-cache/.running' in plan
+    assert 'ExecStartPost=/usr/bin/rmdir /var/lib/papzincrew/audio-cache/.running' in warm
