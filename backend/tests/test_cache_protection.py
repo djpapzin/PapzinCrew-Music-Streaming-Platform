@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location('protector', DEPLOY / 'protect-cac
 p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 OWNER = os.geteuid(), os.getegid()
-LEDGER = 'fill-2026-12-16.json'
+LEDGER = 'fill-2020-01-01.json'
 
 
 def put(path, data):
@@ -29,7 +29,7 @@ def state(tmp_path, monkeypatch):
     put(cache / LEDGER, {'reserved_bytes': 8})
     c, b = [os.open(d, os.O_DIRECTORY) for d in (cache, backup)]
     try:
-        yield cache, backup, lambda audit=False: p.run(c, b, OWNER, audit)
+        yield cache, backup, lambda audit=False: p.run(c, b, OWNER, audit, not audit and not (backup / "bootstrap-v1.json").exists())
     finally:
         os.close(c)
         os.close(b)
@@ -174,3 +174,92 @@ def test_global_download_disable_fails_approved_policy(monkeypatch, policy):
     monkeypatch.setitem(probe.__globals__, 'curl', lambda *args: next(responses))
     with pytest.raises(RuntimeError, match='Probe failed'):
         probe('local', 'local', '1', version, policy)
+
+
+@pytest.mark.parametrize('template', ['fill-%Y-%m-%d.json', 'egress-%Y-%m.json'])
+def test_active_period_cannot_restore_stale_backup(state, template):
+    from datetime import datetime, timezone
+    cache, backup, run = state
+    name = datetime.now(timezone.utc).strftime(template)
+    put(backup / name, {'reserved_bytes': 5})
+    with pytest.raises(RuntimeError):
+        run()
+    assert not (cache / name).exists()
+
+
+@pytest.mark.parametrize('name', ['fill-2026-12-16.json', 'egress-2026-12.json'])
+def test_transfer_witness_blocks_loss_and_regression(tmp_path, name):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / name
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    assert reserved(ledger) == 42
+    ledger.unlink()
+    with pytest.raises(RuntimeError):
+        reserved(ledger)
+    put(ledger, {'reserved_bytes': 41})
+    with pytest.raises(RuntimeError):
+        reserved(ledger)
+
+
+def test_existing_ledger_gets_witness_and_audit_requires_it(state):
+    from tools.cache_fill import reserved
+    cache, backup, run = state
+    run()
+    witness = cache / ('.spent-' + LEDGER)
+    assert witness.read_bytes() == (cache / LEDGER).read_bytes()
+    witness.unlink()
+    with pytest.raises(RuntimeError):
+        run(True)
+    with pytest.raises(RuntimeError):
+        run()
+    (cache / LEDGER).unlink()
+    put(witness, {"reserved_bytes": 8})
+    with pytest.raises(RuntimeError):
+        reserved(cache / LEDGER)
+
+
+@pytest.mark.parametrize('field', ['DropInPaths', 'NeedDaemonReload', 'ActiveState'])
+def test_loaded_startup_inhibitor(monkeypatch, field):
+    import runpy
+    import subprocess
+    check = runpy.run_path(str(DEPLOY / 'rollout.py'))['check_inhibitor']
+    calls = []
+    values = {'DropInPaths': str(check.__globals__['HOLD'] / '90-cache-maintenance.conf'),
+              'NeedDaemonReload': 'no', 'ActiveState': 'inactive'}
+    monkeypatch.setattr(subprocess, 'run', lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(subprocess, 'check_output', lambda args, **kw: values[args[3]])
+    check()
+    assert calls == [['/usr/bin/systemctl', 'daemon-reload']]
+    values[field] = 'unexpected'
+    with pytest.raises(RuntimeError):
+        check()
+
+
+def test_initialized_period_survives_loss_of_both_files(tmp_path):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / 'fill-2026-12-16.json'
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    ledger.unlink()
+    (tmp_path / ('.spent-' + ledger.name)).unlink()
+    with pytest.raises(RuntimeError, match='initialized'):
+        reserved(ledger)
+    assert reserved(tmp_path / 'fill-2026-12-17.json') == 0
+
+
+def test_excluded_alias_stops_restore_without_discarding_backup(state):
+    cache, backup, run = state
+    (cache / 'manifest.json').unlink()
+    put(backup / 'manifest.json', {'12': {'sha256': 'a' * 64, 'size': 42}})
+    with pytest.raises(RuntimeError):
+        run()
+    assert '12' in json.loads((backup / 'manifest.json').read_text())
+    assert not (cache / 'manifest.json').exists()
+
+
+def test_missing_witness_is_not_a_fresh_period(tmp_path):
+    from tools.cache_fill import commit_reservation, reserved
+    ledger = tmp_path / 'fill-2026-12-16.json'
+    commit_reservation(ledger, {'reserved_bytes': 42})
+    (tmp_path / ('.spent-' + ledger.name)).unlink()
+    with pytest.raises(RuntimeError):
+        reserved(ledger)

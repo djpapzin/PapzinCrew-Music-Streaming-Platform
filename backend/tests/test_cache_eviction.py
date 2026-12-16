@@ -32,7 +32,7 @@ def cache(tmp_path, monkeypatch):
     manifest['4'] = manifest['1']
     manifest['5'] = manifest['2']
     (tmp_path / 'manifest.json').write_text(json.dumps(manifest))
-    (tmp_path / 'fill-2026-12-16.json').write_text('{"reserved_bytes":123}')
+    (tmp_path / 'fill-2020-01-01.json').write_text('{"reserved_bytes":123}')
     stats = tmp_path / 'stats/listener'
     stats.mkdir(parents=True)
     for day, ident in enumerate([1, 2, 3, 4], 10):
@@ -57,7 +57,7 @@ def test_only_oldest_digest_unprotected_and_all_its_aliases_removed(cache, monke
     assert calls == [64]
     assert a.exists() and c.exists() and not b.exists()
     assert set(json.loads((a.parent / 'manifest.json').read_text())) == {'1', '3', '4'}
-    assert (a.parent / 'fill-2026-12-16.json').read_text() == '{"reserved_bytes":123}'
+    assert (a.parent / 'fill-2020-01-01.json').read_text() == '{"reserved_bytes":123}'
 
 
 def test_failed_unlink_restores_protection_and_manifest(cache, monkeypatch):
@@ -131,14 +131,14 @@ def test_missing_privilege_leaves_cache_intact(cache, monkeypatch):
     assert len(json.loads((cache[0].parent / 'manifest.json').read_text())) == 5
 
 
-@pytest.mark.parametrize('limit,kept', [(6, True), (2, False)])
-def test_interrupted_first_seed_without_manifest(tmp_path, limit, kept):
+@pytest.mark.parametrize('limit', [6, 2])
+def test_interrupted_first_seed_without_manifest(tmp_path, limit):
     orphan = tmp_path / ('d' * 64 + '.audio')
     orphan.write_bytes(b'abc')
-    eviction.trim(tmp_path, limit, {})
-    assert orphan.exists() is kept
-    if not kept:
-        assert json.loads((tmp_path / 'manifest.json').read_text()) == {}
+    with pytest.raises(RuntimeError, match='missing manifest'):
+        eviction.trim(tmp_path, limit, {})
+    assert orphan.exists()
+    assert not (tmp_path / 'manifest.json').exists()
 
 
 def test_corrupt_manifest_fails_closed(cache):

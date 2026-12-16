@@ -3,6 +3,7 @@ Only cooperating writers, no nested mounts. No environment path overrides.
 """
 import array
 import ctypes
+import errno
 import fcntl
 import json
 import os
@@ -12,6 +13,7 @@ import secrets
 import stat
 import sys
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 CACHE = Path('/var/lib/private/papzincrew/audio-cache')
@@ -153,7 +155,9 @@ def reservation(kind, data):
     return used
 
 
-def run(cache, backup, owner, audit=False):
+def run(cache, backup, owner, audit=False, bootstrap=False):
+    if bootstrap:
+        require(not audit and not lookup(backup, 'bootstrap-v1.json'))
     snapshot = {'reservations': {}}
     for kind, resource in [('manifest', 'seed'), ('fill', 'warm'), ('egress', 'egress')]:
         # Never wait for warm while holding seed. Manifest restoration needs
@@ -168,8 +172,10 @@ def run(cache, backup, owner, audit=False):
                 if not live:
                     require(not shared)
                     saved = read(backup, 'manifest.json', ROOT)
-                    restored = {k: v for k, v in saved.items() if k != '12'
-                                and sizes.get(v['sha256']) == v['size']}
+                    # The legacy exclusion must not silently drop a live alias.
+                    require('12' not in saved)
+                    restored = {k: v for k, v in saved.items()
+                                if sizes.get(v['sha256']) == v['size']}
                     publish(cache, 'manifest.json', owner, restored, restore=True)
                 rows = read(cache, 'manifest.json', owner)
                 for row in rows.values():
@@ -182,24 +188,65 @@ def run(cache, backup, owner, audit=False):
                     publish(backup, 'manifest.json', ROOT, rows, restore=False)
                 continue
             with lock(cache, 'seed.lock', owner, fcntl.LOCK_SH, False):
-                for name in set(os.listdir(cache)) | set(os.listdir(backup)):
+                now = datetime.now(timezone.utc)
+                active = f'fill-{now:%Y-%m-%d}.json' if kind == 'fill' else f'egress-{now:%Y-%m}.json'
+                key = 'user.papzincrew.' + kind
+                try:
+                    latest = os.getxattr(cache, key).decode('ascii')
+                    require(latest <= active)
+                except OSError as exc:
+                    if exc.errno != errno.ENODATA:
+                        raise
+                    latest = None
+                names = {n.removeprefix('.spent-') for n in os.listdir(cache)}
+                if latest:
+                    names.add(latest)
+                for name in names | set(os.listdir(backup)):
                     if not name.startswith(kind + '-') or not name.endswith('.json'):
                         continue
                     pattern = r'fill-\d{4}-\d\d-\d\d.json' if kind == 'fill' else r'egress-\d{4}-\d\d.json'
                     require(re.fullmatch(pattern.replace('.', '[.]'), name))
                     saved = read(backup, name, ROOT) if lookup(backup, name) else None
                     previous = reservation(kind, saved) if saved is not None else 0
+                    witness = '.spent-' + name
+                    mark = read(cache, witness, owner) if lookup(cache, witness) else None
+                    if mark is not None:
+                        previous = max(previous, reservation(kind, mark))
                     if not lookup(cache, name):
-                        require(not audit and saved is not None)
+                        # An asynchronous backup cannot prove the latest spend.
+                        require(not audit and name != active and saved is not None)
+                        require(reservation(kind, saved) >= previous)
                         publish(cache, name, owner, saved, restore=True)
                     data = read(cache, name, owner)
                     used = reservation(kind, data)
                     require(used >= previous)
+                    if name == active and latest != active:
+                        require(bootstrap)
+                        os.setxattr(cache, key, active.encode('ascii'))
+                        os.fsync(cache)
+                    if mark != data:
+                        require(not audit)
+                        if mark is None:
+                            require(bootstrap)
+                            publish(cache, witness, owner, data, restore=True)
+                        else:
+                            # Legacy writers can advance a ledger during migration.
+                            # Replace only the witness, as the unprivileged owner.
+                            uid, gid = os.geteuid(), os.getegid()
+                            try:
+                                os.setegid(owner[1])
+                                os.seteuid(owner[0])
+                                publish(cache, witness, owner, data, restore=False)
+                            finally:
+                                os.seteuid(uid)
+                                os.setegid(gid)
                     snapshot['reservations'][name] = used
                     if audit:
                         require(saved == data)
                     elif data != saved:
                         publish(backup, name, ROOT, data, restore=False)
+    if bootstrap:
+        publish(backup, 'bootstrap-v1.json', ROOT, {'complete': True}, restore=True)
     if not audit:
         publish(backup, 'protection-status.json', ROOT,
                 dict(protected_audio_files=len(sizes), metadata_backup=True,
@@ -208,7 +255,7 @@ def run(cache, backup, owner, audit=False):
 
 
 def main():
-    require(sys.argv[1:] in ([], ['--audit']))
+    require(sys.argv[1:] in ([], ['--audit'], ['--bootstrap']))
     user = pwd.getpwnam('papzincrew-backend')
     owner = user.pw_uid, user.pw_gid
     require(all(owner) and PUBLIC.resolve(strict=True) == CACHE)
@@ -218,8 +265,9 @@ def main():
         st = os.fstat(directory)
         require((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (*identity, 0o700))
     require(os.path.samestat(PUBLIC.stat(), os.fstat(cache)))
-    snapshot = run(cache, backup, owner, len(sys.argv) > 1)
-    if len(sys.argv) > 1:
+    audit = sys.argv[1:] == ['--audit']
+    snapshot = run(cache, backup, owner, audit, sys.argv[1:] == ['--bootstrap'])
+    if audit:
         print(json.dumps(snapshot))
 
 
