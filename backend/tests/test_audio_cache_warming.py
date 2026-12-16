@@ -130,3 +130,66 @@ def test_capacity_prevents_transfer_and_reservation(job, monkeypatch):
     with pytest.raises(RuntimeError, match='over capacity'):
         warm.main()
     assert not s3.head_object.called
+
+
+@pytest.mark.parametrize('limit', [10, 12])
+def test_planned_demand_displaces_only_required_old_audio(job, monkeypatch, limit):
+    from tools import evict_audio_cache
+
+    root, s3, seed, db = job
+    monkeypatch.setenv('AUDIO_CACHE_MAX_BYTES', str(limit))
+    stats = root / 'stats'
+    stats.mkdir()
+    (stats / '2026-12-16.json').write_text(json.dumps({'mixes': {
+        '1': {'attempts': 3}, '2': {'attempts': 1}, '3': {'starts': 1}}}))
+    old = root / ('a' * 64 + '.audio')
+    recent = root / ('b' * 64 + '.audio')
+    old.write_bytes(b'123456')
+    recent.write_bytes(b'7890')
+    manifest = {'1': {'sha256': old.stem, 'size': 6, 'version': warm.version(db.get(warm.Mix, 1).file_path)},
+                '3': {'sha256': recent.stem, 'size': 4}}
+    (root / 'manifest.json').write_text(json.dumps(manifest))
+    warm.main(plan_only=True)
+    assert not s3.get_object.called and not list(root.glob('fill-*.json'))
+    plan = json.loads((root / 'warm-plan.json').read_text())
+    assert plan['id'] == 2 and plan['size'] == 6
+    evict_audio_cache.main()
+    assert recent.exists() and not old.exists()
+    assert not list(root.glob('fill-*.json'))
+    warm.main()
+    assert s3.get_object.call_args.kwargs['Key'] == '2'
+    assert seed.call_count == 1
+    assert json.loads(next(root.glob('fill-*.json')).read_text())['reserved_bytes'] == 6
+
+
+@pytest.mark.parametrize('reason', ['no demand', 'expired', 'budget', 'private', 'too large', 'already seeded'])
+def test_no_speculative_eviction(job, monkeypatch, reason):
+    from tools import evict_audio_cache
+
+    root, s3, seed, db = job
+    monkeypatch.setenv('AUDIO_CACHE_MAX_BYTES', '6')
+    audio = root / ('a' * 64 + '.audio')
+    audio.write_bytes(b'123456')
+    if reason != 'no demand':
+        stats = root / 'stats'
+        stats.mkdir()
+        (stats / '2026-12-16.json').write_text('{"mixes":{"2":{"attempts":1}}}')
+    if reason == 'private':
+        db.get(warm.Mix, 2).availability = 'private'
+        db.commit()
+    if reason == 'too large':
+        s3.head_object.return_value['ContentLength'] = 7
+    warm.main(plan_only=True)
+    path = root / 'warm-plan.json'
+    plan = json.loads(path.read_text())
+    if reason == 'expired':
+        warm.write_plan(root, {**plan, 'day': '2000-01-01'})
+    elif reason == 'budget':
+        warm.daily_budget(root)[1].write_text('{"reserved_bytes":5}')
+    elif reason == 'already seeded':
+        (root / 'manifest.json').write_text(json.dumps({'2': {
+            'sha256': audio.stem, 'version': plan['version'], 'size': 6}}))
+    else:
+        assert plan == {}
+    evict_audio_cache.main()
+    assert audio.exists() and not s3.get_object.called

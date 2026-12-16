@@ -69,7 +69,19 @@ dynamic warmer cannot clear immutable files. Do not grant capabilities to the
 warmer, API or network clients. The following are requirements for a separate
 managed deployment, with no live unit changes in this PR.
 
-- Run python -m tools.evict_audio_cache as an isolated Linux 64-bit oneshot
+- Ship the frontend recovery first. Verify a previously queued cached mix
+  resumes through the normal public playback route after eviction, including a
+  seek across range requests. Older open clients need a refresh before testing.
+- Order three required stages for each timer run. Start with the unprivileged
+  `python -m tools.warm_audio_cache --plan`, then the isolated eviction service,
+  then the normal unprivileged `python -m tools.warm_audio_cache`. Stop on failure.
+  Share the cache directory, stats path, enable switch, capacity settings and
+  AUDIO_CACHE_FILL_BYTES across all three. Planning checks metadata for the first
+  eligible uncached demand hit and writes warm-plan.json without reserving or
+  downloading bytes. Eviction rechecks the UTC day, demand, manifest and remaining
+  budget before allowing extra space. The warmer prioritizes the planned ID and
+  rechecks eligibility and limits. Keep the plan and ledgers mutable.
+- Run `python -m tools.evict_audio_cache` as an isolated Linux 64-bit oneshot
   required by and ordered before each warm run, under the same dynamic user
   with the same state directory. Pass only the enable switch, paths and limits
   shared with the warmer. Use trusted read-only code and interpreter paths,
@@ -78,7 +90,9 @@ managed deployment, with no live unit changes in this PR.
   anonymous aggregates read-only. Validate the sandbox and ownership on a
   disposable protected cache before rollout.
 - Coordinate the external cache-protect job by holding seed.lock shared
-  across its audio scan and chattr +i pass. Release it before acquiring
+  across its audio scan and chattr +i pass (wrap that entire operation with
+  `flock --shared "$AUDIO_CACHE_DIR/seed.lock"` under the cache owner, using
+  the same lock inode as the helper). Release it before acquiring
   warm.lock. Keep path and timer protection enabled. Eviction holds warm.lock
   then seed.lock exclusively. It clears only the victim's immutable bit by
   descriptor, tries to restore it on unlink failure, and atomically removes

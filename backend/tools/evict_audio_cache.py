@@ -10,6 +10,7 @@ from datetime import date
 
 from app.services.audio_cache import capacity_bytes, directory
 from tools.cache_activity import activity
+from tools.cache_fill import daily_budget, read_plan
 
 # Linux FS_IOC_{GET,SET}FLAGS on 64-bit arm64/x86_64. Use the pinned
 # descriptor for chattr -i/+i so a substituted pathname cannot redirect it.
@@ -61,7 +62,7 @@ def publish(path, data):
     os.replace(output.name, path)
 
 
-def trim(root, limit, played):
+def trim(root, limit, played, plan=None):
     files = {}
     for path in root.glob('*.audio'):
         info = path.lstat()
@@ -71,9 +72,11 @@ def trim(root, limit, played):
         files[path.stem] = info
     total = sum(info.st_size for info in files.values())
     manifest = root / 'manifest.json'
-    if not files and not manifest.exists():
-        return
-    data = json.loads(manifest.read_text())
+    try:
+        data = json.loads(manifest.read_text())
+    except FileNotFoundError:
+        # The first seed can stop between the audio rename and publication.
+        data = {}
     last = {}
     for key, item in data.items():
         digest = item['sha256']
@@ -84,13 +87,20 @@ def trim(root, limit, played):
         publish(manifest, valid)
         data = valid
 
+    target = limit
+    if plan:
+        item = data.get(str(plan['id']))
+        if (not item or item.get('version') != plan['version'] or item.get('size') != plan['size']
+                or files[item['sha256']].st_size != plan['size']):
+            target -= plan['size']
+
     def recency(digest):
         info = files[digest]
         # Retained listener days take precedence over incidental filesystem reads.
         return last.get(digest, date.min), info.st_atime_ns, digest
 
     for digest in sorted(files, key=recency):
-        if total <= limit:
+        if total <= target:
             break
         remaining = {k: v for k, v in data.items() if v['sha256'] != digest}
         remove(root / (digest + '.audio'), files[digest], manifest, remaining, data)
@@ -108,7 +118,11 @@ def main():
     with (root / 'warm.lock').open('a') as warm, (root / 'seed.lock').open('a') as seed:
         fcntl.flock(warm, fcntl.LOCK_EX)
         fcntl.flock(seed, fcntl.LOCK_EX)
-        trim(root, capacity_bytes(), activity()[0])
+        limit = capacity_bytes()
+        day, _, budget, used = daily_budget(root)
+        plan = read_plan(root, day, min(limit, budget - used))
+        played, demand = activity()
+        trim(root, limit, played, plan if plan and plan['id'] in demand else None)
 
 
 if __name__ == '__main__':

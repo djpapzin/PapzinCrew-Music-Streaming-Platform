@@ -118,3 +118,22 @@ def test_missing_privilege_leaves_cache_intact(cache, monkeypatch):
         eviction.main()
     assert all(p.exists() for p in cache)
     assert len(json.loads((cache[0].parent / 'manifest.json').read_text())) == 5
+
+
+@pytest.mark.parametrize('limit,kept', [(6, True), (2, False)])
+def test_interrupted_first_seed_without_manifest(tmp_path, limit, kept):
+    orphan = tmp_path / ('d' * 64 + '.audio')
+    orphan.write_bytes(b'abc')
+    eviction.trim(tmp_path, limit, {})
+    assert orphan.exists() is kept
+    if not kept:
+        assert json.loads((tmp_path / 'manifest.json').read_text()) == {}
+
+
+def test_corrupt_manifest_fails_closed(cache):
+    manifest = cache[0].parent / 'manifest.json'
+    manifest.write_text('{')
+    with pytest.raises(json.JSONDecodeError):
+        eviction.main()
+    assert all(path.exists() for path in cache)
+    assert manifest.read_text() == '{'
