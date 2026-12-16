@@ -8,8 +8,9 @@ import json
 import os
 import shutil
 import sys
+import time
 from botocore.exceptions import ClientError
-from tools.cache_fill import daily_budget, read_plan, write_plan
+from tools.cache_fill import commit_reservation, daily_budget, read_plan, write_plan
 from sqlalchemy import case
 from tools.cache_activity import activity
 from app.db.database import SessionLocal
@@ -33,6 +34,19 @@ def candidates(db, demand):
             for m in query.order_by(*order).limit(100).all()]
 
 
+def acquire_warm(fd, timeout=30):
+    # PathChanged may launch the protector just as eviction finishes.
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Cache warm lock busy') from exc
+            time.sleep(0.1)
+
+
 def main(*, plan_only=False):
     if os.getenv('AUDIO_CACHE_WARM_ENABLED') != '1':
         print('Cache warming disabled'); return
@@ -42,10 +56,7 @@ def main(*, plan_only=False):
             fcntl.flock(lock, fcntl.LOCK_EX)
             write_plan(root, {})
         else:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
+            acquire_warm(lock)
         day, ledger, budget, used = daily_budget(root)
         limit = capacity_bytes()
         occupied = sum(p.stat().st_size for p in root.glob('*.audio'))
@@ -94,11 +105,7 @@ def main(*, plan_only=False):
             if occupied + size > limit: continue
             if shutil.disk_usage(root).free-2*size<15000000000: break
             used+=size
-            temporary=ledger.with_suffix('.tmp')
-            with temporary.open('w') as output:
-                os.chmod(temporary,0o600);json.dump({'day':day,'reserved_bytes':used,'limit_bytes':budget},output)
-                output.flush();os.fsync(output.fileno())
-            temporary.replace(ledger)
+            commit_reservation(ledger, {'day': day, 'reserved_bytes': used, 'limit_bytes': budget})
             scratch=root/'warming.part'
             try:
                 response=storage.s3.get_object(Bucket=storage.bucket,Key=key,IfMatch=head['ETag'])

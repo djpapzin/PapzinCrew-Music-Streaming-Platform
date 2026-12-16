@@ -1,3 +1,4 @@
+import os
 import io
 import json
 from types import SimpleNamespace
@@ -7,6 +8,17 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from tools import warm_audio_cache as warm
+
+
+@pytest.fixture(autouse=True)
+def private_files(tmp_path):
+    previous = os.umask(0o077)
+    try:
+        for name in ('warm.lock', 'seed.lock'):
+            (tmp_path / name).touch()
+        yield
+    finally:
+        os.umask(previous)
 
 
 @pytest.fixture
@@ -170,6 +182,7 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
     monkeypatch.setenv('AUDIO_CACHE_MAX_BYTES', '6')
     audio = root / ('a' * 64 + '.audio')
     audio.write_bytes(b'123456')
+    (root / 'manifest.json').write_text('{}')
     if reason != 'no demand':
         stats = root / 'stats'
         stats.mkdir()
@@ -185,7 +198,7 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
     if reason == 'expired':
         warm.write_plan(root, {**plan, 'day': '2000-01-01'})
     elif reason == 'budget':
-        warm.daily_budget(root)[1].write_text('{"reserved_bytes":5}')
+        warm.commit_reservation(warm.daily_budget(root)[1], {'reserved_bytes': 5})
     elif reason == 'already seeded':
         (root / 'manifest.json').write_text(json.dumps({'2': {
             'sha256': audio.stem, 'version': plan['version'], 'size': 6}}))
@@ -193,3 +206,21 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
         assert plan == {}
     evict_audio_cache.main()
     assert audio.exists() and not s3.get_object.called
+
+
+def test_busy_warm_is_failure(job):
+    import fcntl
+    with (job[0] / 'warm.lock').open() as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        with pytest.raises(RuntimeError, match='busy'):
+            with (job[0] / 'warm.lock').open() as other:
+                warm.acquire_warm(other, timeout=0)
+
+
+def test_short_protector_contention_is_retried(job, monkeypatch):
+    import fcntl
+    with (job[0] / 'warm.lock').open() as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        monkeypatch.setattr(warm.time, 'sleep', lambda _: fcntl.flock(holder, fcntl.LOCK_UN))
+        warm.main()
+    assert job[1].get_object.called

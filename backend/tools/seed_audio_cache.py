@@ -76,7 +76,9 @@ def main():
     with (root/'seed.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         manifest = root/'manifest.json'
-        data = json.loads(manifest.read_text()) if manifest.exists() else {}
+        if not os.path.lexists(manifest) and any(root.glob('*.audio')):
+            raise SystemExit('Recover missing manifest before seeding')
+        data = json.loads(manifest.read_text()) if os.path.lexists(manifest) else {}
         occupied = sum(p.stat().st_size for p in root.glob('*.audio'))
         target = root/(sha.hexdigest()+'.audio')
         capacity = capacity_bytes()
