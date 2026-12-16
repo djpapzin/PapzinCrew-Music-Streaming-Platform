@@ -101,7 +101,10 @@ def trim(root, limit, played, plan=None):
     try:
         data = read_json(manifest)
     except FileNotFoundError:
-        # The first seed can stop between the audio rename and publication.
+        # A lost manifest is indistinguishable from an interrupted first
+        # seed. Only the locked protector may recover aliases.
+        if files:
+            raise RuntimeError('Recover missing manifest before eviction')
         data = {}
     last = {}
     for key, item in data.items():

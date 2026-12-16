@@ -131,14 +131,14 @@ def test_missing_privilege_leaves_cache_intact(cache, monkeypatch):
     assert len(json.loads((cache[0].parent / 'manifest.json').read_text())) == 5
 
 
-@pytest.mark.parametrize('limit,kept', [(6, True), (2, False)])
-def test_interrupted_first_seed_without_manifest(tmp_path, limit, kept):
+@pytest.mark.parametrize('limit', [6, 2])
+def test_interrupted_first_seed_without_manifest(tmp_path, limit):
     orphan = tmp_path / ('d' * 64 + '.audio')
     orphan.write_bytes(b'abc')
-    eviction.trim(tmp_path, limit, {})
-    assert orphan.exists() is kept
-    if not kept:
-        assert json.loads((tmp_path / 'manifest.json').read_text()) == {}
+    with pytest.raises(RuntimeError, match='missing manifest'):
+        eviction.trim(tmp_path, limit, {})
+    assert orphan.exists()
+    assert not (tmp_path / 'manifest.json').exists()
 
 
 def test_corrupt_manifest_fails_closed(cache):

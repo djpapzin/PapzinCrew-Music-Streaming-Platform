@@ -66,7 +66,7 @@ def reserved(ledger):
         if type(value) is not int or value < 0:
             raise ValueError('Invalid cache reservation')
         amounts.append(value)
-    if amounts[0] < amounts[1]:
+    if amounts[0] < amounts[1] or (os.path.lexists(witness) and not os.path.lexists(ledger)):
         raise RuntimeError('Missing or regressed cache reservation')
     return amounts[0]
 

@@ -199,3 +199,18 @@ def test_transfer_witness_blocks_loss_and_regression(tmp_path, name):
     put(ledger, {'reserved_bytes': 41})
     with pytest.raises(RuntimeError):
         reserved(ledger)
+
+
+def test_existing_ledger_gets_witness_and_audit_requires_it(state):
+    from tools.cache_fill import reserved
+    cache, backup, run = state
+    run()
+    witness = cache / ('.spent-' + LEDGER)
+    assert witness.read_bytes() == (cache / LEDGER).read_bytes()
+    witness.unlink()
+    with pytest.raises(RuntimeError):
+        run(True)
+    run()
+    (cache / LEDGER).unlink()
+    with pytest.raises(RuntimeError):
+        reserved(cache / LEDGER)

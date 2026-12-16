@@ -182,6 +182,7 @@ def test_no_speculative_eviction(job, monkeypatch, reason):
     monkeypatch.setenv('AUDIO_CACHE_MAX_BYTES', '6')
     audio = root / ('a' * 64 + '.audio')
     audio.write_bytes(b'123456')
+    (root / 'manifest.json').write_text('{}')
     if reason != 'no demand':
         stats = root / 'stats'
         stats.mkdir()

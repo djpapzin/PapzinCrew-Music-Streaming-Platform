@@ -192,8 +192,9 @@ def run(cache, backup, owner, audit=False):
                     saved = read(backup, name, ROOT) if lookup(backup, name) else None
                     previous = reservation(kind, saved) if saved is not None else 0
                     witness = '.spent-' + name
-                    if lookup(cache, witness):
-                        previous = max(previous, reservation(kind, read(cache, witness, owner)))
+                    mark = read(cache, witness, owner) if lookup(cache, witness) else None
+                    if mark is not None:
+                        previous = max(previous, reservation(kind, mark))
                     if not lookup(cache, name):
                         now = datetime.now(timezone.utc)
                         active = f'fill-{now:%Y-%m-%d}.json' if kind == 'fill' else f'egress-{now:%Y-%m}.json'
@@ -204,6 +205,21 @@ def run(cache, backup, owner, audit=False):
                     data = read(cache, name, owner)
                     used = reservation(kind, data)
                     require(used >= previous)
+                    if mark != data:
+                        require(not audit)
+                        if mark is None:
+                            publish(cache, witness, owner, data, restore=True)
+                        else:
+                            # Legacy writers can advance a ledger during migration.
+                            # Replace only the witness, as the unprivileged owner.
+                            uid, gid = os.geteuid(), os.getegid()
+                            try:
+                                os.setegid(owner[1])
+                                os.seteuid(owner[0])
+                                publish(cache, witness, owner, data, restore=False)
+                            finally:
+                                os.seteuid(uid)
+                                os.setegid(gid)
                     snapshot['reservations'][name] = used
                     if audit:
                         require(saved == data)
