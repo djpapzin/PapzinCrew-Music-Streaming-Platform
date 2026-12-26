@@ -7,7 +7,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.models.models import Artist, Base, Mix
+from app.db.database import get_db
+from app.models.models import Artist, Base, Mix, User
+from app.security import create_access_token
 from app.rate_limit import InMemoryRateLimiter
 from app.routers import mix_engagement
 
@@ -20,6 +22,7 @@ def client(tmp_path, monkeypatch):
     artist = Artist(name='DJ Papzin')
     session.add(artist); session.flush()
     session.add_all([
+        Mix(id=68, title='Cruize Friday 47', duration_seconds=1200, file_path='https://audio/47.mp3', file_size_mb=20, quality_kbps=192, availability='public', artist_id=artist.id),
         Mix(id=10, title='Cruize Friday 10', duration_seconds=1200, file_path='https://audio/public.mp3',
             file_size_mb=20, quality_kbps=192, availability='public', artist_id=artist.id),
         Mix(id=11, title='Private preview', duration_seconds=1200, file_path='https://audio/private.mp3',
@@ -27,12 +30,17 @@ def client(tmp_path, monkeypatch):
         Mix(id=12, title='TEST ONLY browser fixture', duration_seconds=30, file_path='https://audio/test.mp3',
             file_size_mb=1, quality_kbps=128, availability='public', artist_id=artist.id),
     ])
+    session.add_all(User(id=i, is_active=i != 4, username=f'test{i}', email=f'test{i}@example.test',
+                         password_hash='not-used') for i in [1, 2, 3, 4])
     session.commit()
     monkeypatch.setenv('MIX_ENGAGEMENT_DIR', str(tmp_path / 'engagement'))
     monkeypatch.setenv('ADMIN_API_KEY', 'owner-test')
     monkeypatch.setattr(mix_engagement, 'get_db', lambda: iter([session]))
     monkeypatch.setattr(mix_engagement, 'rate_limiter', InMemoryRateLimiter())
     app = FastAPI(); app.include_router(mix_engagement.router)
+    def auth_db():
+        yield session
+    app.dependency_overrides[get_db] = auth_db
     with TestClient(app) as test_client:
         yield test_client
     session.close()
@@ -100,3 +108,61 @@ def test_honeypot_does_not_write_and_body_is_bounded(client):
     assert response.status_code == 201
     assert client.get('/mix-engagement/10').json()['rating_count'] == 0
     assert client.post('/mix-engagement/10', content=b'x' * 8001).status_code == 413
+
+def signed(identity):
+    return {'Authorization': 'Bearer ' + create_access_token(subject=str(identity))}
+
+
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow.*:DeprecationWarning:jose.jwt")
+def test_moments_opt_in_permissions_idempotency_bounds_and_no_identity(client, monkeypatch):
+    moment = '/mix-engagement/68/moments'
+    assert client.get(moment).status_code == 404
+    monkeypatch.setenv('MIX_MOMENTS_ENABLED', '1')
+    assert client.get('/mix-engagement/11/moments').status_code == 404
+    assert client.get(moment).json()['windows'] == []
+    assert client.post(moment, json={'second': 1, 'vote': 'up'}).status_code == 401
+
+    def vote(second, reaction='up', identity=1):
+        return client.post(moment, json={'second': second, 'vote': reaction, 'user_id': 'not-used'},
+                           headers=signed(identity))
+
+    assert vote(1, identity=4).status_code == 401
+    assert vote(1, identity=999).status_code == 401
+    assert vote(-1).status_code == 422
+    assert vote(1201).status_code == 422
+    assert vote(0).status_code == 201
+    assert vote(29, 'down').json()['windows'] == [{'start': 0, 'up': 0, 'down': 1}]
+    assert vote(20, identity=2).status_code == 201
+    assert vote(600).status_code == 201
+    assert vote(1199).status_code == 201
+    assert vote(1200, 'down').status_code == 201
+    result = client.get(moment).json()
+    assert result['windows'] == [
+        {'start': 0, 'up': 1, 'down': 1}, {'start': 600, 'up': 1, 'down': 0}, {'start': 1170, 'up': 0, 'down': 1}
+    ]
+    assert set(result) == {'duration', 'window', 'windows', 'comments'}
+    assert client.get('/mix-engagement/68').json()['rating_count'] == 0
+
+
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow.*:DeprecationWarning:jose.jwt")
+def test_moments_reuse_moderation_and_do_not_publish_automatically(client, monkeypatch):
+    popular = '/mix-engagement/68'
+    assert client.post(popular, json=submission(uuid4(), comment='')).status_code == 201
+    monkeypatch.setenv('MIX_MOMENTS_ENABLED', '1')
+    moment = popular + '/moments'
+    listener = signed(1)
+    assert client.post(moment, json={'second': 600, 'comment': 'Mix note.'}, headers=listener).json()['pending_comment']
+    assert client.post(moment, json={'second': 610, 'comment': 'Revised mix note.'}, headers=listener).status_code == 201
+    assert client.get(moment).json()['comments'] == []
+    assert client.get('/admin/mix-engagement').status_code == 403
+    admin = {'X-Admin-Api-Key': 'owner-test'}
+    queued = client.get('/admin/mix-engagement', headers=admin).json()['comments']
+    assert len(queued) == 1 and queued[0]['second'] == 610
+    moderation = '/admin/mix-engagement/68/' + queued[0]['id']
+    assert client.patch(moderation, json={'status': 'published'}, headers=admin).status_code == 200
+    assert client.get(moment).json()['comments'] == [
+        {'id': queued[0]['id'], 'comment': 'Revised mix note.', 'second': 610}
+    ]
+    assert client.get(popular).json() == {'rating_count': 1, 'average_rating': 5, 'viewer_rating': None, 'comments': []}
+    assert client.patch(moderation, json={'status': 'hidden'}, headers=admin).status_code == 200
+    assert client.get(moment).json()['comments'] == []

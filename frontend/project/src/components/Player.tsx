@@ -260,7 +260,7 @@ const Player: React.FC<PlayerProps> = ({
           {/* Progress */}
           <div className="px-6 pb-3 flex-shrink-0">
             {canShowMixWaveform(currentSong, duration) ? (
-              <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} />
+              <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} onDismissPlayer={() => setShowMobilePlayer(false)} />
             ) : (
               <input
                 type="range"
