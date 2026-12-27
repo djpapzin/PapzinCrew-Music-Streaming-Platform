@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import makeWASocket, { DisconnectReason, downloadContentFromMessage } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { createPolicy, renderReply, normalizePrivateJid } from './policy.mjs';
+import { createPolicy, publicCatalogSnapshot, renderReply, normalizePrivateJid } from './policy.mjs';
 import { createOwnerCommands } from './owner.mjs';
 import { createGitHub } from './github.mjs';
 import { createListenerChat } from './listener.mjs';
@@ -59,7 +59,7 @@ const releases = releaseEnabled ? createReleaseAssistant(process.env.WA_REQUEST_
     const response=await fetch('http://127.0.0.1:18882/tracks/catalog',{signal:AbortSignal.timeout(5000)});
     if(!response.ok) return false;
     const rows=await response.json();
-    return Array.isArray(rows) && rows.some(row=>String(row.id)===url.split('/').at(-1) && row.availability==='public');
+    return publicCatalogSnapshot(rows).some(row=>String(row.id)===url.split('/').at(-1));
   },
 }) : null;
 let queue = Promise.resolve();
@@ -70,7 +70,7 @@ async function answer(question) {
     const r=await fetch('http://127.0.0.1:18882/tracks/catalog',{signal:AbortSignal.timeout(5000)});
     if(!r.ok)throw Error('Catalog unavailable');
     const rows=await r.json();if(!Array.isArray(rows))throw Error('Invalid catalog');
-    const safe=rows.filter(m=>(m.availability??'public')==='public').map(m=>({id:m.id,title:m.title,artist_name:m.artist_name,availability:'public',created_at:m.created_at}));
+    const safe=publicCatalogSnapshot(rows);
     await writeFile(catalog+'.tmp',JSON.stringify(safe),{mode:0o600});await rename(catalog+'.tmp',catalog);catalogChecked=Date.now();
    } catch { throw Error('Catalog unavailable'); }
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPolicy, renderReply } from './policy.mjs';
+import { createPolicy, publicCatalogSnapshot, renderReply } from './policy.mjs';
 const started = 1700000000000;
 const tester = '27730000000';
 const message = (changes = {}) => ({ key: { remoteJid: tester+'@s.whatsapp.net', id: 'a' }, messageTimestamp: started/1000, message: { conversation: '!crew downloads' }, ...changes });
@@ -31,6 +31,20 @@ test('duplicates, rate and reply budget are bounded', () => {
   assert.equal(decide('notify',second,started+1000),null);
   assert.ok(decide('notify',second,started+6000));
   assert.equal(decide('notify',message({key:{remoteJid:tester+'@s.whatsapp.net',id:'c'}}),started+12000),null);
+});
+test('retains nested artists without copying storage fields into help snapshots', () => {
+  const [row]=publicCatalogSnapshot([{id:12,title:'TPW 12',availability:'public',
+    artist:{name:'Example DJ'},genre:'House',file_path:'private-path',cached_audio_url:'private-url'}]);
+  assert.equal(row.artist_name,'Example DJ');
+  assert.equal(row.genre,'House');
+  assert.equal(row.file_path,undefined);
+  assert.equal(row.cached_audio_url,undefined);
+});
+test('release checks and listener snapshots accept only public and legacy null visibility', () => {
+  const rows=['public',null,'private','unlisted','unknown',undefined].map((availability,i)=>({id:i+1,availability}));
+  const result=publicCatalogSnapshot([...rows,null,{id:0,availability:'public'},{id:8}]);
+  assert.deepEqual(result.map(row=>[row.id,row.availability]),[[1,'public'],[2,'public']]);
+  assert.deepEqual(publicCatalogSnapshot(null),[]);
 });
 test('renders public help-engine URLs without exposing development, private or storage URLs', () => {
   const site='https://mixes.djpapzin.com';

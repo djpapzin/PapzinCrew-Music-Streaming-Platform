@@ -62,6 +62,18 @@ export function createPolicy({ tester, started = Date.now(), enabled = false, ma
   };
 }
 
+// /tracks/catalog includes legacy null visibility alongside explicit public rows.
+// Missing or unknown visibility must not authorize a release.
+export function publicCatalogSnapshot(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(row => Number.isSafeInteger(row?.id) && row.id > 0 &&
+    (row.availability === 'public' || row.availability === null))
+    .map(row => ({
+      id: row.id, title: row.title, artist_name: row.artist?.name ?? row.artist_name,
+      genre: row.genre, availability: 'public', created_at: row.created_at,
+    }));
+}
+
 export function renderReply(reply) {
   if (typeof reply?.answer !== 'string' || reply.answer.length > 3500) throw new Error('Invalid answer');
   const links = (reply.links ?? []).filter(link =>
