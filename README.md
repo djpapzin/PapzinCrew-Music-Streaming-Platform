@@ -14,6 +14,19 @@
 ## About The Project
 Papzin & Crew connects independent artists and listeners. DJs and creators upload mixes/tracks; listeners discover, play, and share.
 
+## Papzin & Crew products
+
+Papzin & Crew is the umbrella for four distinct products:
+
+| Product | Purpose |
+| --- | --- |
+| Cruize Store | Retail storefront. |
+| Cruize Mixes | DJ mixes and guest sets for listening, discovery, and sharing. |
+| Cruize Music | Original tracks and releases. |
+| Cruize Radio | Radio programming. |
+
+This repository documents the streaming platform used for Cruize Mixes. The product map describes how the products fit together; it does not mean that each product runs from this repository or is live.
+
 ## Architecture
 - Backend: FastAPI (Uvicorn) + SQLAlchemy + Alembic
 - Database: PostgreSQL on Neon (SQLite auto-used locally if DATABASE_URL is not set)

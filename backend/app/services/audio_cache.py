@@ -44,3 +44,13 @@ def public_url(mix_id, source, availability, snapshot=None):
     if not base or os.getenv('AUDIO_CACHE_SERVE_ENABLED') != '1' or not entry(mix_id, source, availability, snapshot):
         return None
     return f'{base}/tracks/{mix_id}/cached/{version(source)}'
+
+
+def capacity_bytes():
+    # The legacy disk setting can further restrict, never raise, the new limit.
+    limit = min(int(os.getenv('AUDIO_CACHE_MAX_BYTES', '5000000000')),
+                int(os.getenv('AUDIO_CACHE_DISK_BYTES', '12000000000')),
+                12_000_000_000)
+    if limit <= 0:
+        raise ValueError('Audio cache capacity must be positive')
+    return limit

@@ -1,0 +1,28 @@
+[Unit]
+Description=Plan PapzinCrew cache fill
+Requires=papzincrew-cache-protect.service
+After=network-online.target papzincrew-backend.service papzincrew-cache-protect.service
+Requisite=papzincrew-backend.service
+
+[Service]
+Type=oneshot
+User=papzincrew-backend
+DynamicUser=yes
+StateDirectory=papzincrew
+WorkingDirectory=/opt/papzincrew/backend
+EnvironmentFile=/etc/papzincrew/backend.env
+EnvironmentFile=/etc/papzincrew/cache.env
+# A failed or interrupted transaction leaves this directory behind.
+ExecStartPre=/usr/bin/mkdir /var/lib/papzincrew/audio-cache/.running
+ExecStartPre=/usr/bin/sync -f /var/lib/papzincrew/audio-cache
+ExecStart=/opt/papzincrew/venv/bin/python -B -m tools.warm_audio_cache --plan
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+MemoryMax=256M
+CPUQuota=25%
+TimeoutStartSec=30min

@@ -14,7 +14,7 @@ from urllib.parse import urlparse, unquote
 from pathlib import Path
 from app.db.database import SessionLocal
 from app.models.models import Mix
-from app.services.audio_cache import directory, version
+from app.services.audio_cache import capacity_bytes, directory, version
 from app.services.b2_storage import B2Storage
 
 
@@ -76,10 +76,12 @@ def main():
     with (root/'seed.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         manifest = root/'manifest.json'
-        data = json.loads(manifest.read_text()) if manifest.exists() else {}
+        if not os.path.lexists(manifest) and any(root.glob('*.audio')):
+            raise SystemExit('Recover missing manifest before seeding')
+        data = json.loads(manifest.read_text()) if os.path.lexists(manifest) else {}
         occupied = sum(p.stat().st_size for p in root.glob('*.audio'))
         target = root/(sha.hexdigest()+'.audio')
-        capacity = min(int(os.getenv('AUDIO_CACHE_DISK_BYTES','12000000000')),12000000000)
+        capacity = capacity_bytes()
         if not target.exists():
             if occupied+size > capacity or shutil.disk_usage(root).free-size < 15_000_000_000:
                 raise SystemExit('Cache disk safety limit reached')
