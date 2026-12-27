@@ -232,7 +232,7 @@ export function NowPlayingPopup({
             </div>
             <div className="relative">
               {canShowMixWaveform(track, duration) ? (
-                <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} />
+                <MixWaveformSeek currentTime={currentTime} duration={duration} onSeek={onSeek} onDismissPlayer={onClose} />
               ) : (
                 <input
                   type="range"
