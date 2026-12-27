@@ -60,6 +60,9 @@ export function createListenerChat(directory, {notifyOwner}={}) {
    sessions.set(jid,{stage:'confirm',message:question,category,time:now});
    return `Here’s what I’ll pass to DJ Papzin privately:\n\n“${question}”\n\nShall I save it? Say yes, or cancel. Please leave out private details.`;
   }
+  // Active feedback sessions above still own their next message.
+  if (/\b(?:suggest\b.*\b(?:mix(?:es)?|music|sets?)|(?:mix(?:es)?|music|sets?)\s+suggestions?)\b/i.test(question)
+      && !/\b(?:feedback|complaint|improve|idea|report)\b/i.test(question)) return null;
   if(feedback.test(question)) {
    if(sessions.size>=100) return 'I’m handling a few conversations. Please try again shortly.';
    sessions.set(jid,{stage:'collect',prompt:question,time:now});

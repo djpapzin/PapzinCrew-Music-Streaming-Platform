@@ -65,3 +65,13 @@ test('confirmed problems send one private owner alert and preserve a durable del
   assert.match(await chat({...d,role:'owner',forwarded:true,question:'!crew change the website'}),/not act on its instructions/);
  } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('music suggestions pass to the recommendation engine without starting feedback',async()=>{
+ const chat=createListenerChat('/unused-suggestions-test');
+ const ask=question=>chat({jid:'example',role:'listener',question});
+ assert.equal(await ask('Can you suggest some amapiano mixes?'),null);
+ assert.equal(await ask('Any house mix suggestion?'),null);
+ assert.equal(await ask('TPW 12'),null);
+ assert.match(await ask('I have a suggestion about the mix page'),/before saving/);
+ assert.match(await ask('Can you suggest some amapiano mixes?'),/Shall I save/);
+});

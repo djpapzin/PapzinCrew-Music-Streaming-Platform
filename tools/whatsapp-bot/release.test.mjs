@@ -100,3 +100,15 @@ test('owner can revoke approval without erasing delivery history',async t=>{
  assert.match(await ask('cancel guest48 teaser'),/cancelled/);
  assert.match(await ask('send guest48 teaser'),/preview|Preview/);assert.equal(sent.length,0);
 });
+
+test('release commands accept only validated mix links and keep fresh drafts private',async t=>{
+ const {ask,sent}=await setup(t);
+ const create=url=>ask('release new sample | Example | DJ | 2027-01-01 | '+url);
+ const site='https://mixes.djpapzin.com';
+ for (const url of [site+'/track/0',site+'/track/1?download=1',site+'.example/track/2',site+'/search']) {
+   assert.match(await create(url),/No release was saved/);
+ }
+ assert.match(await create(site+'/track/241'),/Private release prepared/);
+ assert.ok((await ask('preview sample launch')).includes(site+'/track/241'));
+ assert.equal(sent.length,0);
+});

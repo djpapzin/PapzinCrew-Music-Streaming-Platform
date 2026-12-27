@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const MIX = /^https:\/\/crew\.djpapzin\.com\/track\/[1-9]\d*$/;
+// Keep legacy owner links valid alongside the public catalog's canonical host.
+const MIX = /^https:\/\/(?:mixes|crew)\.djpapzin\.com\/track\/[1-9]\d*$/;
 const secrets = /password|owner[ _-]?key|api[ _-]?key|access[ _-]?token|github_pat_|-----BEGIN/i;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const dateInSA = now => new Date(now).toLocaleDateString('en-CA', { timeZone:'Africa/Johannesburg' });
