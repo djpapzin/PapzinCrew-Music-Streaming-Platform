@@ -67,9 +67,17 @@ export function createOwnerCommands(directory, github = null) {
         } catch { return 'GitHub could not be checked. No new issue was posted; try !crew sync '+record.id+' later.'; }
       }
       if(action[3]!=='CONFIRM' || record.preview_hash!==preview.hash) return `First review !crew preview ${record.id}, then send !crew submit ${record.id} CONFIRM to publish it publicly.`;
-      record.status='submitting';await save(records);
+      let existing;
       try {
-        const existing=await github.find(record);
+        existing=await github.find(record);
+      } catch {
+        return `GitHub could not be checked. No issue was posted. Try !crew submit ${record.id} CONFIRM again later.`;
+      }
+      // Persist the duplicate-prevention guard only when a POST may occur.
+      if (!existing) {
+        record.status='submitting';await save(records);
+      }
+      try {
         record.issue_url=existing ?? await github.create(record);
         record.status='submitted';record.submitted_at=new Date().toISOString();await save(records);
         return `GitHub issue created: ${record.issue_url}\nTarget: dev. No automatic code changes, merge or deployment. Main needs your explicit approval.`;

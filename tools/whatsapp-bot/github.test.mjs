@@ -59,3 +59,22 @@ test('GitHub adapter uses fixed issue endpoints and validates authors and URLs',
  assert.match(payload.body,/\$\(echo no-shell\)/);
  await assert.rejects(createGitHub(async()=>({html_url:'https://evil.example/99'})).create(record));
 });
+
+test('failed pre-submit lookup leaves the preview retryable without posting',()=>fixture(async dir=>{
+ let lookups=0, creates=0;
+ const run=createOwnerCommands(dir,{
+   find:async()=>{if(++lookups===1) throw new Error('Temporary lookup failure');return null;},
+   create:async()=>{creates++;return url;},
+ });
+ const record=await draft(run,dir);
+ await run({role:'owner',question:`preview ${record.id}`});
+ const submit=()=>run({role:'owner',question:`submit ${record.id} CONFIRM`});
+ const first=await submit();
+ assert.equal(creates,0);
+ assert.equal(JSON.parse(await readFile(path.join(dir,'requests.json'),'utf8'))[0].status,'draft');
+ assert.match(first,/try.*submit/i);
+ assert.match(await submit(),/GitHub issue created/);
+ assert.match(await submit(),/Already submitted/);
+ assert.equal(lookups,2);
+ assert.equal(creates,1);
+}));
