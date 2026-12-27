@@ -32,9 +32,13 @@ test('duplicates, rate and reply budget are bounded', () => {
   assert.ok(decide('notify',second,started+6000));
   assert.equal(decide('notify',message({key:{remoteJid:tester+'@s.whatsapp.net',id:'c'}}),started+12000),null);
 });
-test('only canonical site links are rendered', () => {
-  const text=renderReply({answer:'Hello',links:[{url:'https://crew.djpapzin.com/track/237'},{url:'https://storage.example/private?secret=1'}]});
-  assert.match(text,/track\/237/); assert.doesNotMatch(text,/secret|storage/);
+test('renders public help-engine URLs without exposing development, private or storage URLs', () => {
+  const site='https://mixes.djpapzin.com';
+  const allowed=['/track/237','/search','/upload','/install','/'].map(path=>site+path);
+  const rejected=['https://crew.djpapzin.com/track/237','https://storage.example/private?secret=1',
+    site+'/track/0',site+'/admin',site+'/track/237?secret=1',site+'.example/track/237'];
+  const text=renderReply({answer:'Hello',links:[...allowed,...rejected].map(url=>({url}))});
+  assert.deepEqual(text.split('\n').filter(line=>line.startsWith('https:')),allowed);
 });
 
 

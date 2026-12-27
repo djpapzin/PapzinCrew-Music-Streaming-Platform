@@ -65,7 +65,7 @@ export function createPolicy({ tester, started = Date.now(), enabled = false, ma
 export function renderReply(reply) {
   if (typeof reply?.answer !== 'string' || reply.answer.length > 3500) throw new Error('Invalid answer');
   const links = (reply.links ?? []).filter(link =>
-    typeof link.url === 'string' && /^https:\/\/crew\.djpapzin\.com\/(?:track\/[1-9]\d*|search|upload|install)?$/.test(link.url));
+    typeof link.url === 'string' && /^https:\/\/mixes\.djpapzin\.com\/(?:track\/[1-9]\d*|search|upload|install)?$/.test(link.url));
   return 'Crew Helper · Papzin & Crew 🤖\n\n' + reply.answer +
     links.map(link => '\n' + link.url).join('') +
     (reply.needs_owner ? '\n\nDJ Papzin can help if this does not answer your question.' : '');

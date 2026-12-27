@@ -140,7 +140,7 @@ sock.ev.on('messages.upsert', ({ type, messages }) => {
       } catch {
         console.error('Private helper reply failed; no automatic retry.');
         // A failed lookup must not leave an authorized listener without guidance.
-        if(decision)await sock.sendMessage(decision.jid,{text:'I couldn’t check that right now. Please try again shortly, or use Feedback on https://crew.djpapzin.com to reach DJ Papzin privately.',linkPreview:null}).catch(()=>{});
+        if(decision)await sock.sendMessage(decision.jid,{text:'I couldn’t check that right now. Please try again shortly, or use Feedback on https://mixes.djpapzin.com to reach DJ Papzin privately.',linkPreview:null}).catch(()=>{});
       }
     });
   }

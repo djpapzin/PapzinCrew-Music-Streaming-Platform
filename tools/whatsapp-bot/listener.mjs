@@ -74,7 +74,7 @@ export function createListenerChat(directory, {notifyOwner}={}) {
    return `${advice}\n\nI can pass this to DJ Papzin privately:\n“${question}”\n\nShall I save it and alert him? Say yes or cancel.`;
   }
   if(/^(thanks|thank you|shot|cheers|awesome|great)[.! ]*$/i.test(question)) return 'You’re welcome! Enjoy the mixes 🎧';
-  if(/^(hi|hello|hey|howzit|help|menu|start)[!?. ]*$/i.test(question)) return 'Hey! I’m Crew Helper, DJ Papzin’s assistant 🎧\n\nTell me which mix you want, ask for help if music won’t play, or say “I have feedback”. Just chat normally — no commands needed.\n\nhttps://crew.djpapzin.com/search';
+  if(/^(hi|hello|hey|howzit|help|menu|start)[!?. ]*$/i.test(question)) return 'Hey! I’m Crew Helper, DJ Papzin’s assistant 🎧\n\nTell me which mix you want, ask for help if music won’t play, or say “I have feedback”. Just chat normally — no commands needed.\n\nhttps://mixes.djpapzin.com/search';
   return null;
  };
  chat.flushAlerts=flushAlerts;
