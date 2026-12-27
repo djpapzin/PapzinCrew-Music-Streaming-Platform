@@ -101,10 +101,26 @@ describe('recovering cached playback without refreshing',()=>{
   await act(async()=>{player.setVolume(0);player.playSong({...old,audioUrl:cached},[{...old,audioUrl:cached},queue[1]]);});
   audio.currentTime=25;Object.defineProperty(audio,'error',{configurable:true,value:{code:2}});
   await act(async()=>audio.dispatchEvent(new Event('error')));
-  expect(fetcher).not.toHaveBeenCalled();expect(audio.src).toBe(cached);expect(audio.currentTime).toBe(25);expect(audio.muted).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(1);expect(audio.src).toBe(cached);expect(audio.currentTime).toBe(25);expect(audio.muted).toBe(true);
   expect(player.playerState.currentSong?.id).toBe('1');expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
   await act(async()=>audio.dispatchEvent(new Event('error')));
   expect(player.playerState.currentSong?.id).toBe('2');expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(3);
+ });
+ it.each([2,4])('resumes an evicted mix on the native player after media error %i',async code=>{
+  const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({id:1,availability:'public',file_path:old.audioUrl,cached_audio_url:null})});
+  vi.stubGlobal('fetch',fetcher);setup();
+  const stale={...old,audioUrl:cached};
+  await act(async()=>{player.setVolume(0);player.playSong(stale,[stale,queue[1]]);});
+  const deck=audio;
+  deck.currentTime=42;
+  Object.defineProperty(deck,'error',{configurable:true,value:{code}});
+  await act(async()=>deck.dispatchEvent(new Event('error')));
+  expect(player.audioRef.current).toBe(player.nativeAudioRef.current);
+  expect(audio.src).toBe(old.audioUrl);expect(audio.currentTime).toBe(42);expect(audio.muted).toBe(true);
+  expect(player.playerState.queue[0].audioUrl).toBe(old.audioUrl);
+  expect(player.playerState.currentSong?.id).toBe('1');
+  await act(async()=>audio.dispatchEvent(new Event('error')));
+  expect(fetcher).toHaveBeenCalledTimes(1);expect(player.playerState.currentSong?.id).toBe('2');
  });
  it('refreshes a stale link once, keeps mute and records success for the same attempt',async()=>{
   const fetcher=vi.fn().mockResolvedValue(fresh());vi.stubGlobal('fetch',fetcher);setup();

@@ -32,6 +32,10 @@ def test_reviewed_unlisted_seed_stays_invisible_and_does_not_publish(tmp_path,mo
     assert audio_cache.entry(999,source,'unlisted') is None
     assert audio_cache.public_url(999,source,'public') is not None
     assert not s3.get_object.called and not s3.put_object.called
+    (root/'manifest.json').unlink()
+    with pytest.raises(SystemExit, match='missing manifest'):
+        seed.main()
+    assert not (root/'manifest.json').exists()
 
 
 @pytest.mark.parametrize('matching', [True, False])

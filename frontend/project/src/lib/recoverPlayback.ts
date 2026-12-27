@@ -2,7 +2,7 @@ import { API_BASE } from './api';
 import { playbackUrl } from './playbackUrl';
 import type { Song } from '../types/music';
 
-// Refresh metadata only. Never fetch audio from an alternate origin or retry B2.
+// The player owns the single playback retry.
 export function canRecoverPlayback(song: Song): boolean {
   try {
     const url = new URL(song.audioUrl, location.origin);
@@ -11,19 +11,23 @@ export function canRecoverPlayback(song: Song): boolean {
   } catch { return false; }
 }
 export async function recoverPlaybackUrl(song: Song, signal: AbortSignal, errorCode?: number): Promise<string | null> {
-  // A transient network error does not invalidate a versioned cache URL.
-  // Retry that same public route once without depending on a metadata request;
-  // the cache endpoint still checks visibility, version and the serving budget.
   const current = new URL(song.audioUrl, location.origin);
-  if (errorCode === 2 && current.protocol === 'https:' && current.host === 'audio.djpapzin.com' &&
-      !current.username && !current.password && !current.search && !current.hash &&
-      /^\d+$/.test(song.id) && current.pathname.match(new RegExp(`^/tracks/${song.id}/cached/[a-f0-9]{24}$`))) {
-    return current.href;
+  const cached = current.protocol === 'https:' && current.host === 'audio.djpapzin.com' &&
+    !current.username && !current.password && !current.search && !current.hash &&
+    /^\d+$/.test(song.id) && new RegExp(`^/tracks/${song.id}/cached/[a-f0-9]{24}$`).test(current.pathname);
+  // A failed range after eviction can surface as MEDIA_ERR_NETWORK too.
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tracks/${song.id}`, { signal, cache: 'no-store', credentials: 'omit' });
+  } catch {
+    // Preserve one same-route network retry when metadata is offline.
+    return cached && errorCode === 2 ? current.href : null;
   }
-  const response = await fetch(`${API_BASE}/tracks/${song.id}`, { signal, cache: 'no-store', credentials: 'omit' });
   if (!response.ok) return null;
   const mix = await response.json();
-  if (String(mix.id) !== song.id || (mix.availability || 'public').toLowerCase() !== 'public' || !mix.cached_audio_url) return null;
+  if (String(mix.id) !== song.id || (mix.availability || 'public').toLowerCase() !== 'public') return null;
   const url = playbackUrl(mix);
-  return url === mix.cached_audio_url ? url : null;
+  if (mix.cached_audio_url) return url === mix.cached_audio_url ? url : null;
+  // Never repeat a failed direct B2 or API stream.
+  return cached && url ? url : null;
 }

@@ -19,3 +19,22 @@ describe('network recovery route limits',()=>{
   expect(fetcher).toHaveBeenCalledTimes(1);
  });
 });
+
+describe('eviction recovery boundaries',()=>{
+ it.each([
+  [url,59,'public'],[url,58,'unlisted'],[url,58,'private'],[url+'?download=1',58,'public'],
+  ['https://f005.backblazeb2.com/file/bucket/song.mp3',58,'public'],
+  ['/api/tracks/58/stream',58,'public'],
+ ])('refuses fallback for %s with metadata %s/%s',async (audioUrl,id,availability)=>{
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({
+   id,availability,file_path:'https://f005.backblazeb2.com/file/bucket/song.mp3',cached_audio_url:null,
+  })}));
+  expect(await recoverPlaybackUrl({...song,audioUrl},new AbortController().signal,4)).toBeNull();
+ });
+ it('keeps local files on the access-checked stream route',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({
+   id:58,availability:'public',file_path:'/local/song.mp3',cached_audio_url:null,
+  })}));
+  expect(await recoverPlaybackUrl(song,new AbortController().signal,4)).toMatch(/\/tracks\/58\/stream$/);
+ });
+});
