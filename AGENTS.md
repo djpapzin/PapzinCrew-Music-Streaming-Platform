@@ -6,7 +6,7 @@
 - Keep the shared main clone at `/Users/djpapzin/Projects/PapzinCrew-Music-Streaming-Platform` on `main`. Use a separate worktree for changes and preserve existing work.
 - Keep new features, including the proposed WhatsApp question/link/troubleshooting assistant, off production during stabilization. Prioritize reproducible failures over new features until the beta is stable.
 - Netlify previews currently share the production API. A frontend preview is not an isolated development database or backend. Use local/isolated backend tests for writes; do not create public test mixes or change real listener data from previews.
-- Before promotion, verify CI, catalog loading, muted playback, mobile player behavior, feedback privacy and owner access, and the currently disabled downloads. Keep test uploads unlisted, generated tracklists private, existing tracklists and audio quality unchanged, and Backblaze $0 caps unchanged.
+- Before promotion, verify CI, catalog loading, muted playback, mobile player behavior, feedback privacy and owner access, and the approved download policy (DJ, 16 December 2026: keep AUDIO_DOWNLOADS_ENABLED=1 and enforce per-mix permissions). Keep test uploads unlisted, generated tracklists private, existing tracklists and audio quality unchanged, and Backblaze $0 caps unchanged.
 - Use only the local Codex in-app browser for browser checks; leave Safari alone. Do not send WhatsApp/social messages without explicit user authorization.
 
 ## Approved playback release scope — 3 November 2026

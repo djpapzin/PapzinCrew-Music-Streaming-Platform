@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from sqlalchemy.orm import Session
 
 from ..db.database import get_db
-from ..models.models import Mix
+from ..models.models import Mix, User
+from ..security import get_current_user
 from ..rate_limit import get_client_subject, rate_limiter
 from ..services.release_reviews import is_test, snapshot
 from .admin import require_admin_api_key
@@ -88,7 +89,7 @@ def _public(data: dict, visitor_id: UUID | None = None) -> dict:
     values = [int(row['rating']) for row in ratings.values()]
     comments = [
         {key: row.get(key) for key in ('id', 'name', 'comment', 'created_at')}
-        for row in data.get('comments', []) if row.get('status') == 'published'
+        for row in data.get('comments', []) if row.get('status') == 'published' and 'second' not in row
     ]
     comments.sort(key=lambda row: row.get('created_at') or '', reverse=True)
     visitor = ratings.get(_visitor_key(visitor_id), {}) if visitor_id else {}
@@ -162,11 +163,11 @@ async def submit_engagement(mix_id: int, request: Request, db: Session = Depends
             ratings[visitor] = {'rating': submission.rating, 'updated_at': now}
         comment_status = None
         if submission.comment:
-            existing = next((row for row in data['comments'] if row.get('visitor') == visitor and row.get('status') == 'pending'), None)
+            existing = next((row for row in data['comments'] if 'second' not in row and row.get('visitor') == visitor and row.get('status') == 'pending'), None)
             if existing:
                 existing.update(comment=submission.comment, name=submission.name, updated_at=now)
             else:
-                if any(row.get('visitor') == visitor and row.get('status') == 'published' for row in data['comments']):
+                if any('second' not in row and row.get('visitor') == visitor and row.get('status') == 'published' for row in data['comments']):
                     raise HTTPException(409, 'This browser already has a published comment on this mix.')
                 if len(data['comments']) >= 1000:
                     raise HTTPException(503, 'Comments are temporarily full for this mix.')
@@ -191,7 +192,7 @@ def admin_engagement():
             if not path.stem.isdigit():
                 continue
             data = _read(path)
-            rows.extend({key: row.get(key) for key in ('id', 'name', 'comment', 'status', 'created_at', 'updated_at')}
+            rows.extend({key: row.get(key) for key in ('id', 'name', 'comment', 'status', 'created_at', 'updated_at', 'second')}
                         | {'mix_id': int(path.stem)} for row in data['comments'])
     rows.sort(key=lambda row: row.get('created_at') or '', reverse=True)
     return {'comments': rows[:500]}
@@ -216,5 +217,112 @@ def moderate_comment(mix_id: int, comment_id: UUID, change: CommentModeration):
         comment['status'] = change.status
         comment['updated_at'] = datetime.now(timezone.utc).isoformat()
         _write(path, data)
-    return {'comment': {key: comment.get(key) for key in ('id', 'name', 'comment', 'status', 'created_at', 'updated_at')}
+    return {'comment': {key: comment.get(key) for key in ('id', 'name', 'comment', 'status', 'created_at', 'updated_at', 'second')}
             | {'mix_id': mix_id}}
+
+
+# Opt in only on an isolated backend until this release is separately approved.
+# One account vote per 30-second segment; one moderated comment per segment/account.
+MOMENT_WINDOW = 30
+
+
+def _moment_mix(db: Session, mix_id: int) -> Mix:
+    if os.getenv('MIX_MOMENTS_ENABLED') != '1' or mix_id != 68:
+        raise HTTPException(404, 'Mix moments are not available.')
+    mix = _eligible_mix(db, mix_id)
+    if not mix.duration_seconds or mix.duration_seconds <= 0:
+        raise HTTPException(404, 'Mix moments are not available.')
+    return mix
+
+
+def _bucket(second: int, duration: int) -> int:
+    return min(second, duration - 1) // MOMENT_WINDOW * MOMENT_WINDOW
+
+
+def _moments(data: dict, duration: int) -> dict:
+    windows = {}
+    for row in data.get('moment_votes', {}).values():
+        second = row['second']
+        if not 0 <= second <= duration:
+            continue
+        key = _bucket(second, duration)
+        counts = windows.setdefault(key, {'start': key, 'up': 0, 'down': 0})
+        counts[row['vote']] += 1
+    comments = [
+        {key: row[key] for key in ('id', 'comment', 'second')}
+        for row in data['comments']
+        if row.get('status') == 'published' and 'second' in row and 0 <= row['second'] <= duration
+    ]
+    return {'duration': duration, 'window': MOMENT_WINDOW,
+            'windows': sorted(windows.values(), key=lambda row: row['start']),
+            'comments': sorted(comments, key=lambda row: (row['second'], row['id']))[:100]}
+
+
+@router.get('/mix-engagement/{mix_id}/moments')
+def get_moments(mix_id: int, db: Session = Depends(_get_db_dyn)):
+    mix = _moment_mix(db, mix_id)
+    # Atomic replacement means a read sees a complete old or new snapshot.
+    return _moments(_read(_path(mix_id)), mix.duration_seconds)
+
+
+class MomentSubmission(BaseModel):
+    second: int = Field(ge=0, strict=True)
+    vote: Literal['up', 'down'] | None = None
+    comment: str = Field(default='', max_length=600)
+
+    @model_validator(mode='after')
+    def validate_action(self):
+        self.comment = self.comment.strip()
+        if (self.vote is not None and self.comment) or (self.vote is None and len(self.comment) < 3):
+            raise ValueError('Choose a vote or enter a 3–600 character comment.')
+        return self
+
+
+@router.post('/mix-engagement/{mix_id}/moments', status_code=201)
+async def submit_moment(mix_id: int, request: Request,
+                        db: Session = Depends(_get_db_dyn), user: User = Depends(get_current_user)):
+    mix = _moment_mix(db, mix_id)
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 4000:
+            raise HTTPException(413, 'Moment feedback is too large.')
+    try:
+        item = MomentSubmission.model_validate_json(bytes(raw))
+    except ValidationError:
+        raise HTTPException(422, 'Choose a reaction or enter a 3–600 character comment.')
+    if item.second > mix.duration_seconds:
+        raise HTTPException(422, 'Choose a timestamp within this mix.')
+    rate_limiter.hit('mix-moments-account', str(user.id), 20, 3600)
+    rate_limiter.hit('mix-moments-client', get_client_subject(request), 60, 3600)
+    # Stored only in the private moderation file and never returned by any response.
+    account = hashlib.sha256(f'moment-account:{user.id}'.encode()).hexdigest()
+    key = f'{account}:{_bucket(item.second, mix.duration_seconds)}'
+    root = directory()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    now = datetime.now(timezone.utc).isoformat()
+    with (root / 'engagement.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = _path(mix_id)
+        data = _read(path)
+        if item.vote is not None:
+            votes = data.setdefault('moment_votes', {})
+            if key not in votes and len(votes) >= 5000:
+                raise HTTPException(503, 'Moment reactions are full for this mix.')
+            votes[key] = {'second': item.second, 'vote': item.vote}
+        else:
+            existing = next((row for row in data['comments'] if row.get('moment_key') == key), None)
+            if existing:
+                if existing.get('status') != 'pending':
+                    raise HTTPException(409, 'You already sent a reviewed comment for this part of the mix.')
+                existing.update(second=item.second, comment=item.comment, updated_at=now)
+            else:
+                if len(data['comments']) >= 1000:
+                    raise HTTPException(503, 'Comments are temporarily full for this mix.')
+                data['comments'].append({
+                    'id': str(uuid4()), 'moment_key': key, 'second': item.second, 'comment': item.comment,
+                    'name': '', 'status': 'pending', 'created_at': now,
+                })
+        _write(path, data)
+        result = _moments(data, mix.duration_seconds)
+    return {**result, 'pending_comment': bool(item.comment)}

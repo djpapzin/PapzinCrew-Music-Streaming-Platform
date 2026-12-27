@@ -1,6 +1,5 @@
 """Range-aware delivery from a bounded, pre-seeded VPS cache."""
 import fcntl
-import json
 import os
 import re
 from urllib.parse import quote, urlparse
@@ -9,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from tools.cache_fill import commit_reservation, reserved
 from ..db.database import get_db
 from ..models.models import Mix
 from ..services.audio_cache import directory, entry
@@ -44,15 +44,10 @@ def reserve_egress(length):
     with (root / 'egress.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = root / f'egress-{month}.json'
-        used = json.loads(path.read_text())['reserved_bytes'] if path.exists() else 0
+        used = reserved(path)
         if used + length > budget:
             raise HTTPException(429, 'Monthly cached playback allowance reached')
-        temporary = path.with_suffix('.tmp')
-        with temporary.open('w') as output:
-            os.chmod(temporary, 0o600)
-            json.dump({'month': month, 'reserved_bytes': used+length, 'limit_bytes': budget}, output)
-            output.flush(); os.fsync(output.fileno())
-        temporary.replace(path)
+        commit_reservation(path, {'month': month, 'reserved_bytes': used + length, 'limit_bytes': budget})
 
 
 @router.api_route('/tracks/{mix_id}/cached/{source_version}', methods=['GET', 'HEAD'])
@@ -96,16 +91,26 @@ def cached_audio(mix_id: int, source_version: str, request: Request, db: Session
     media_type = item.get('content_type', 'application/octet-stream')
     if request.method == 'HEAD':
         return Response(status_code=status, headers=headers, media_type=media_type)
-    reserve_egress(length)
-    if download and start == 0:
-        try:
-            db.query(Mix).filter(Mix.id == mix_id).update({Mix.download_count: func.coalesce(Mix.download_count, 0) + 1}, synchronize_session=False)
-            db.commit()
-            record_download_activity(mix_id, 'test' if request.query_params.get('activity') == 'test' else 'listener')
-        finally:
-            db.close()
+    # Pin the inode before returning headers, including during cache maintenance.
+    try:
+        audio = item['path'].open('rb')
+    except FileNotFoundError:
+        raise HTTPException(404, 'Cached audio unavailable')
+    try:
+        fcntl.flock(audio, fcntl.LOCK_SH)
+        reserve_egress(length)
+        if download and start == 0:
+            try:
+                db.query(Mix).filter(Mix.id == mix_id).update({Mix.download_count: func.coalesce(Mix.download_count, 0) + 1}, synchronize_session=False)
+                db.commit()
+                record_download_activity(mix_id, 'test' if request.query_params.get('activity') == 'test' else 'listener')
+            finally:
+                db.close()
+    except BaseException:
+        audio.close()
+        raise
     def chunks():
-        with item['path'].open('rb') as audio:
+        with audio:
             audio.seek(start); remaining = length
             while remaining:
                 chunk = audio.read(min(65536, remaining))

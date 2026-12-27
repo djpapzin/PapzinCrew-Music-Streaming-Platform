@@ -258,8 +258,17 @@ export const usePlayer = (catalog: Song[] = []) => {
       const refreshed = { ...song, audioUrl: url };
       update({ currentSong: refreshed, queue: stateRef.current.queue.map(item => item.id === song.id ? refreshed : item) });
       generation.current++; internalReload.current = true;
-      audio.src = audio === nativeAudioRef.current ? url : (mixPlaybackUrl(refreshed) || url); audio.load();
-      if (position > 0) audio.currentTime = position;
+      // Direct streams need native playback, outside the CORS-enabled mixer.
+      const mixedUrl = mixPlaybackUrl(refreshed);
+      const target = mixedUrl ? audio : nativeAudioRef.current;
+      if (!target) { fail(); return; }
+      if (target !== audio) {
+        audioRef.current = target;
+        cancelOverlap();
+      }
+      target.src = target === nativeAudioRef.current ? url : (mixedUrl || url);
+      target.load();
+      if (position > 0) target.currentTime = position;
       requestPlay(attemptId);
     });
   };
